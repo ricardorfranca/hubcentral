@@ -2,15 +2,20 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue o versionamento semântico (SemVer).
 
-## [0.15.1] - 2026-10-19
+## [0.15.1] - 2026-12-04
+
+### Adicionado
+
+- **Excluir tarefa.** O diálogo da tarefa ganhou o botão "Excluir tarefa", disponível para qualquer participante do projeto (dono ou membro) com a nova permissão `projetos:tarefa:excluir`. A confirmação avisa o que será apagado junto: o tempo registrado (que sai do total de horas e do custo do projeto), os comentários e os anexos. Tarefas que dependiam da excluída ficam sem dependência. A exclusão é bloqueada em projeto arquivado e fica registrada na auditoria (`PROJ_TAREFA_EXCLUIDA`), com título, tempo, comentários e anexos perdidos. Rota: `DELETE /api/projetos/tasks/:taskId`.
 
 ### Corrigido
 
+- **Anexos de tarefa: download e tamanho.** O download do anexo passou a enviar o token de sessão (antes a navegação direta pelo link falhava com 401 e o sistema agia como se o arquivo não existisse), e o tamanho é exibido em B/KB/MB (arquivos pequenos não aparecem mais como "0.00 MB"). O envio passa a rejeitar arquivo vazio ou truncado pelo limite de tamanho, em vez de gravar um anexo de 0 KB.
 - **Membros do projeto voltam a conseguir editar título e tempo estimado.** A edição do projeto (título e tempo estimado, no detalhe) exige a permissão `projetos:projeto:editar`, mas os usuários convidados nasciam sem nenhuma permissão e nunca a recebiam — na prática, só o SuperAdministrador conseguia editar. Agora, todo usuário recebe um **baseline de participante de Projetos** (incluindo `projetos:projeto:editar`) ao ser provisionado, e os controles de edição ficam disponíveis para o dono e os membros do projeto. A verificação de participação continua valendo: quem não participa do projeto permanece bloqueado, mesmo tendo a permissão.
 
 ### Operação
 
-- **Nova migração de banco: execute `npm run migrate:up`.** Concede o baseline de permissões de Projetos (visualizar/criar/editar/arquivar projeto, tarefas, comentários, anexos e notificações) aos usuários **não-superadministradores já existentes**, para que membros atuais passem a editar título e tempo estimado dos projetos de que participam. Idempotente; não altera superadministradores nem usuários excluídos. A gestão de membros (`projetos:membros:gerenciar`) não faz parte do baseline.
+- **Novas migrações de banco: execute `npm run migrate:up`.** São duas. A primeira concede o baseline de permissões de Projetos (visualizar/criar/editar/arquivar projeto, tarefas, comentários, anexos e notificações) aos usuários **não-superadministradores já existentes**, para que membros atuais passem a editar título e tempo estimado dos projetos de que participam. Idempotente; não altera superadministradores nem usuários excluídos. A gestão de membros (`projetos:membros:gerenciar`) não faz parte do baseline. A segunda concede `projetos:tarefa:excluir` aos mesmos usuários, para que os participantes atuais possam excluir tarefas; também idempotente.
 
 ## [0.15.0] - 2026-10-15
 
