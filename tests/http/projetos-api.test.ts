@@ -369,6 +369,99 @@ describe("Projetos — exclusão de tarefa", () => {
   });
 });
 
+describe("Projetos — edição do título da tarefa e do apontamento", () => {
+  it("membro comum renomeia a tarefa; título vazio é rejeitado (400)", async () => {
+    const owner = await makeUser(true);
+    const membro = await makeInvitedUser();
+    const created = await app.inject({ method: "POST", url: "/api/projetos", headers: auth(owner.token), payload: { name: "Renomear" } });
+    const projectId = created.json().id;
+    await app.inject({ method: "POST", url: `/api/projetos/${projectId}/members`, headers: auth(owner.token), payload: { user_id: membro.id } });
+    const task = await app.inject({ method: "POST", url: `/api/projetos/${projectId}/tasks`, headers: auth(owner.token), payload: { title: "Antigo" } });
+    const taskId = task.json().id as string;
+
+    const ok = await app.inject({ method: "PATCH", url: `/api/projetos/tasks/${taskId}`, headers: auth(membro.token), payload: { title: "  Novo título  " } });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().title).toBe("Novo título");
+
+    const vazio = await app.inject({ method: "PATCH", url: `/api/projetos/tasks/${taskId}`, headers: auth(membro.token), payload: { title: "   " } });
+    expect(vazio.statusCode).toBe(400);
+    expect(vazio.json().code).toBe("PROJ_TASK_INVALID_TITLE");
+
+    const get = await app.inject({ method: "GET", url: `/api/projetos/tasks/${taskId}`, headers: auth(owner.token) });
+    expect(get.json().title).toBe("Novo título");
+  });
+
+  it("qualquer participante corrige texto e tempo de um apontamento de outro; total e auditoria refletem", async () => {
+    const owner = await makeUser(true);
+    const membro = await makeInvitedUser();
+    const created = await app.inject({ method: "POST", url: "/api/projetos", headers: auth(owner.token), payload: { name: "Apontar" } });
+    const projectId = created.json().id;
+    await app.inject({ method: "POST", url: `/api/projetos/${projectId}/members`, headers: auth(owner.token), payload: { user_id: membro.id } });
+    const task = await app.inject({ method: "POST", url: `/api/projetos/${projectId}/tasks`, headers: auth(owner.token), payload: { title: "T" } });
+    const taskId = task.json().id as string;
+
+    // O dono aponta 30 min; o membro corrige para 1h30 e ajusta o texto.
+    const comment = await app.inject({ method: "POST", url: `/api/projetos/tasks/${taskId}/comments`, headers: auth(owner.token), payload: { body: "trabalho", minutes: 30 } });
+    const commentId = comment.json().id as string;
+
+    const edit = await app.inject({
+      method: "PATCH", url: `/api/projetos/task-comments/${commentId}`, headers: auth(membro.token),
+      payload: { body: "trabalho corrigido", minutes: 90 },
+    });
+    expect(edit.statusCode).toBe(200);
+    expect(edit.json()).toMatchObject({ body: "trabalho corrigido", minutes: 90 });
+
+    const get = await app.inject({ method: "GET", url: `/api/projetos/tasks/${taskId}`, headers: auth(owner.token) });
+    expect(get.json().minutes_total).toBe(90);
+    expect(get.json().comments[0]).toMatchObject({ body: "trabalho corrigido", minutes: 90 });
+
+    // Só o tempo: o texto continua.
+    const soTempo = await app.inject({ method: "PATCH", url: `/api/projetos/task-comments/${commentId}`, headers: auth(membro.token), payload: { minutes: 0 } });
+    expect(soTempo.statusCode).toBe(200);
+    expect(soTempo.json()).toMatchObject({ body: "trabalho corrigido", minutes: 0 });
+
+    const { rows } = await getTestPool().query<{ user_id: string; payload_before: { minutes: number }; payload_after: { minutes: number } }>(
+      `SELECT user_id, payload_before, payload_after FROM core.system_logs
+       WHERE action = 'PROJ_COMENTARIO_TAREFA_EDITADO' AND payload_after->>'comment_id' = $1
+       ORDER BY created_at`,
+      [commentId],
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.user_id).toBe(membro.id);
+    expect(rows[0]!.payload_before.minutes).toBe(30);
+    expect(rows[0]!.payload_after.minutes).toBe(90);
+  });
+
+  it("rejeita tempo inválido e texto vazio (400), nega não-participante (403) e comentário inexistente (404)", async () => {
+    const owner = await makeUser(true);
+    const estranho = await makeInvitedUser();
+    const created = await app.inject({ method: "POST", url: "/api/projetos", headers: auth(owner.token), payload: { name: "Validar" } });
+    const projectId = created.json().id;
+    const task = await app.inject({ method: "POST", url: `/api/projetos/${projectId}/tasks`, headers: auth(owner.token), payload: { title: "T" } });
+    const taskId = task.json().id as string;
+    const comment = await app.inject({ method: "POST", url: `/api/projetos/tasks/${taskId}/comments`, headers: auth(owner.token), payload: { body: "x", minutes: 10 } });
+    const commentId = comment.json().id as string;
+    const url = `/api/projetos/task-comments/${commentId}`;
+
+    for (const payload of [{ minutes: -5 }, { minutes: 1.5 }, { body: "  " }]) {
+      const res = await app.inject({ method: "PATCH", url, headers: auth(owner.token), payload });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().code).toBe("PROJ_COMMENT_INVALID");
+    }
+
+    const porEstranho = await app.inject({ method: "PATCH", url, headers: auth(estranho.token), payload: { minutes: 999 } });
+    expect(porEstranho.statusCode).toBe(403);
+
+    const inexistente = await app.inject({
+      method: "PATCH", url: "/api/projetos/task-comments/00000000-0000-0000-0000-000000000000", headers: auth(owner.token), payload: { minutes: 1 },
+    });
+    expect(inexistente.statusCode).toBe(404);
+
+    const get = await app.inject({ method: "GET", url: `/api/projetos/tasks/${taskId}`, headers: auth(owner.token) });
+    expect(get.json().minutes_total).toBe(10);
+  });
+});
+
 /** Monta um POST multipart de arquivo para a rota de anexos. */
 async function uploadFile(
   taskId: string,

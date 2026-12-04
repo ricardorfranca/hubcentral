@@ -12,7 +12,7 @@ import {
   addResource, removeResource,
   addMember, removeMember, addProjectComment,
   listTasks, createTask, getTask, updateTask, moveTask, deleteTask, setAssignee,
-  addTaskComment, uploadAttachment, deleteAttachment,
+  addTaskComment, updateTaskComment, uploadAttachment, deleteAttachment,
   getProjectsDashboard,
   type TaskStatus,
 } from "../../core/api/projetos.js";
@@ -195,6 +195,27 @@ export function useAddTaskComment(taskId: string, projectId: string) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: keys.task(taskId) });
       qc.invalidateQueries({ queryKey: keys.tasks(projectId) });
+    },
+  });
+}
+
+/**
+ * Edita texto/tempo de um comentário de tarefa. Atualiza a tarefa, o quadro e o
+ * projeto (o total de horas e o custo mudam quando o tempo muda).
+ */
+export function useUpdateTaskComment(taskId: string, projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ commentId, body, minutes }: { commentId: string; body?: string; minutes?: number }) =>
+      updateTaskComment(commentId, {
+        ...(body !== undefined ? { body } : {}),
+        ...(minutes !== undefined ? { minutes } : {}),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.task(taskId) });
+      qc.invalidateQueries({ queryKey: keys.tasks(projectId) });
+      qc.invalidateQueries({ queryKey: keys.project(projectId) });
+      qc.invalidateQueries({ queryKey: keys.dashboard });
     },
   });
 }

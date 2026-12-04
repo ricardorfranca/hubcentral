@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
-import { deleteTask, downloadAttachment, updateProject } from "./projetos.js";
+import { deleteTask, downloadAttachment, updateProject, updateTask, updateTaskComment } from "./projetos.js";
 import { useSessionStore } from "../auth/session-store.js";
 
 /**
@@ -9,7 +9,9 @@ import { useSessionStore } from "../auth/session-store.js";
  * Authorization Bearer (a rota exige token; uma navegação por href sem token
  * falharia com 401); a edição de projeto (`updateProject`) precisa enviar o
  * PATCH com título e tempo estimado; e a exclusão de tarefa (`deleteTask`)
- * precisa enviar o DELETE com token e aceitar a resposta 204.
+ * precisa enviar o DELETE com token e aceitar a resposta 204. A edição do título
+ * da tarefa (`updateTask`) e do texto/tempo do apontamento (`updateTaskComment`)
+ * enviam PATCH nas rotas certas.
  */
 
 describe("downloadAttachment", () => {
@@ -95,5 +97,47 @@ describe("deleteTask", () => {
     expect(url).toBe("/api/projetos/tasks/t1");
     expect(init.method).toBe("DELETE");
     expect((init.headers as Record<string, string>)["Authorization"]).toBe("Bearer tok-123");
+  });
+});
+
+describe("edição de tarefa e de apontamento", () => {
+  beforeEach(() => {
+    useSessionStore.getState().clear();
+    vi.restoreAllMocks();
+    useSessionStore.getState().setSession("tok-123", { id: "u1", email: "a@b.com", role: "operator", password_set: true }, []);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("updateTask envia PATCH com o novo título", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "t1", title: "Novo" }), { status: 200, headers: { "Content-Type": "application/json" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await updateTask("t1", { title: "Novo" });
+
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("/api/projetos/tasks/t1");
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(init.body as string)).toEqual({ title: "Novo" });
+  });
+
+  it("updateTaskComment envia PATCH com texto e minutos", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "c1", body: "Corrigido", minutes: 90 }), { status: 200, headers: { "Content-Type": "application/json" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await updateTaskComment("c1", { body: "Corrigido", minutes: 90 });
+
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("/api/projetos/task-comments/c1");
+    expect(init.method).toBe("PATCH");
+    expect((init.headers as Record<string, string>)["Authorization"]).toBe("Bearer tok-123");
+    expect(JSON.parse(init.body as string)).toEqual({ body: "Corrigido", minutes: 90 });
+    expect(res.minutes).toBe(90);
   });
 });

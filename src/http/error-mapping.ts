@@ -28,6 +28,7 @@ const STATUS_BY_CODE: Record<string, number> = {
   [ErrorCode.PROJ_NOT_FOUND]: 404,
   [ErrorCode.PROJ_TASK_NOT_FOUND]: 404,
   [ErrorCode.PROJ_ATTACHMENT_NOT_FOUND]: 404,
+  [ErrorCode.PROJ_COMMENT_NOT_FOUND]: 404,
   [ErrorCode.PROJ_ARCHIVED]: 409,
   [ErrorCode.PROJ_DEPENDENCY_NOT_DONE]: 409,
   [ErrorCode.PROJ_NOT_ARCHIVED]: 409,

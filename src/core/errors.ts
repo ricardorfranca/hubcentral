@@ -201,6 +201,12 @@ export const ErrorCode = {
   PROJ_DEPENDENCY_INVALID: "PROJ_DEPENDENCY_INVALID",
   /** Projeto não está arquivado (nada a desarquivar). */
   PROJ_NOT_ARCHIVED: "PROJ_NOT_ARCHIVED",
+  /** Título da tarefa vazio/em branco. */
+  PROJ_TASK_INVALID_TITLE: "PROJ_TASK_INVALID_TITLE",
+  /** Comentário/apontamento de tarefa não encontrado. */
+  PROJ_COMMENT_NOT_FOUND: "PROJ_COMMENT_NOT_FOUND",
+  /** Comentário/apontamento inválido (texto vazio ou tempo negativo/não inteiro). */
+  PROJ_COMMENT_INVALID: "PROJ_COMMENT_INVALID",
   /** Nome de chave de API vazio/em branco. */
   API_KEY_INVALID_NAME: "API_KEY_INVALID_NAME",
   /** Chave de API não encontrada. */

@@ -156,6 +156,13 @@ export async function updateTask(
 ): Promise<Task | null> {
   const current = await getTask(client, taskId);
   if (!current) return null;
+  let title: string | undefined;
+  if (patch.title !== undefined) {
+    title = typeof patch.title === "string" ? patch.title.trim() : "";
+    if (!title) {
+      throw new DomainError(ErrorCode.PROJ_TASK_INVALID_TITLE, "O título da tarefa não pode ficar vazio.", {});
+    }
+  }
   if (patch.dueDate !== undefined && patch.dueDate !== null) {
     await assertDueWithinProject(client, current.project_id, patch.dueDate);
   }
@@ -175,7 +182,7 @@ export async function updateTask(
        updated_at = now()
      WHERE id = $1 RETURNING ${COLUMNS}`,
     [
-      taskId, patch.title ?? null, patch.description ?? null, patch.dueDate ?? null,
+      taskId, title ?? null, patch.description ?? null, patch.dueDate ?? null,
       patch.assigneeUserId ?? null, patch.visibleToAll ?? null, patch.dependsOnTaskId ?? null,
       patch.warnDays ?? null,
     ],
@@ -184,7 +191,9 @@ export async function updateTask(
   if (task) {
     await auditLog(client, {
       userId: actorUserId, module: "projetos", action: "PROJ_TAREFA_EDITADA",
-      payloadAfter: { task_id: taskId },
+      ...(title !== undefined && title !== current.title
+        ? { payloadBefore: { title: current.title }, payloadAfter: { task_id: taskId, title } }
+        : { payloadAfter: { task_id: taskId } }),
     });
   }
   return task;

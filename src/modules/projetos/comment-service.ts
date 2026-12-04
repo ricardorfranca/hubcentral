@@ -108,6 +108,84 @@ export async function addProjectComment(
   return comment;
 }
 
+/** Comentário de tarefa com a tarefa e o projeto a que pertence. */
+export interface TaskCommentRef extends Comment {
+  task_id: string;
+  project_id: string;
+}
+
+/**
+ * Busca um comentário de tarefa, com o projeto da tarefa (para checar acesso).
+ *
+ * @param client - Cliente PostgreSQL.
+ * @param commentId - `id` do comentário.
+ * @returns O comentário, ou `null` se não existe.
+ */
+export async function getTaskComment(client: PoolClient, commentId: string): Promise<TaskCommentRef | null> {
+  const { rows } = await client.query<TaskCommentRef>(
+    `SELECT c.id, c.task_id, t.project_id, c.author_user_id, c.body, c.minutes, c.created_at
+     FROM mod_projetos.task_comments c
+     JOIN mod_projetos.tasks t ON t.id = c.task_id
+     WHERE c.id = $1`,
+    [commentId],
+  );
+  return rows[0] ?? null;
+}
+
+/**
+ * Edita o texto e/ou o tempo apontado de um comentário de tarefa. Qualquer
+ * participante do projeto pode editar (a checagem de acesso fica na rota).
+ * O tempo novo entra no total da tarefa e do projeto, que são somados dos
+ * comentários. Audita com os valores antigo e novo.
+ *
+ * @param client - Cliente PostgreSQL.
+ * @param commentId - `id` do comentário.
+ * @param patch - `body` (texto, não vazio) e/ou `minutes` (inteiro >= 0).
+ * @param actorUserId - Autor da edição.
+ * @returns O comentário atualizado, ou `null` se não existe.
+ * @throws {DomainError} `PROJ_COMMENT_INVALID` se o texto ficar vazio ou o tempo for inválido.
+ */
+export async function updateTaskComment(
+  client: PoolClient,
+  commentId: string,
+  patch: { body?: string; minutes?: number },
+  actorUserId: string | null,
+): Promise<Comment | null> {
+  const current = await getTaskComment(client, commentId);
+  if (!current) return null;
+
+  let body: string | undefined;
+  if (patch.body !== undefined) {
+    body = typeof patch.body === "string" ? patch.body.trim() : "";
+    if (!body) {
+      throw new DomainError(ErrorCode.PROJ_COMMENT_INVALID, "O texto do comentário não pode ficar vazio.", {});
+    }
+  }
+  if (patch.minutes !== undefined && (!Number.isInteger(patch.minutes) || patch.minutes < 0)) {
+    throw new DomainError(ErrorCode.PROJ_COMMENT_INVALID, "O tempo deve ser um número inteiro de minutos, maior ou igual a zero.", {});
+  }
+
+  const { rows } = await client.query<Comment>(
+    `UPDATE mod_projetos.task_comments SET
+       body = COALESCE($2, body),
+       minutes = COALESCE($3, minutes)
+     WHERE id = $1
+     RETURNING id, author_user_id, body, minutes, created_at`,
+    [commentId, body ?? null, patch.minutes ?? null],
+  );
+  const updated = rows[0] as Comment;
+  await auditLog(client, {
+    userId: actorUserId,
+    module: "projetos",
+    action: "PROJ_COMENTARIO_TAREFA_EDITADO",
+    payloadBefore: { body: current.body, minutes: current.minutes ?? 0 },
+    payloadAfter: {
+      task_id: current.task_id, comment_id: commentId, body: updated.body, minutes: updated.minutes ?? 0,
+    },
+  });
+  return updated;
+}
+
 /**
  * Lista os comentários de uma tarefa em ordem cronológica.
  *

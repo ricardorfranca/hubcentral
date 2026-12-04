@@ -257,6 +257,16 @@ export function addTaskComment(taskId: string, body: string, minutes = 0): Promi
   return request<Comment>(`/api/projetos/tasks/${taskId}/comments`, { method: "POST", body: { body, minutes } });
 }
 
+/**
+ * Edita o texto e/ou o tempo apontado (em minutos) de um comentário de tarefa.
+ *
+ * @param commentId - `id` do comentário.
+ * @param patch - Campos a alterar.
+ */
+export function updateTaskComment(commentId: string, patch: { body?: string; minutes?: number }): Promise<Comment> {
+  return request<Comment>(`/api/projetos/task-comments/${commentId}`, { method: "PATCH", body: patch });
+}
+
 // --- Anexos ---
 
 /** Envia um anexo (multipart) para uma tarefa. */

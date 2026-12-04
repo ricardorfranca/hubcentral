@@ -4,7 +4,8 @@
  *
  * Diálogo de detalhe de tarefa (2.0): título/descrição, prazo, responsável
  * único, visibilidade, dependência, comentários (com apontamento de tempo em
- * horas/minutos) e anexos. Mostra o total de tempo apontado. Permite excluir a
+ * horas/minutos) e anexos. Mostra o total de tempo apontado. Permite editar o
+ * título da tarefa e o texto/tempo de um comentário já registrado, e excluir a
  * tarefa, com confirmação que informa o que será perdido.
  */
 
@@ -19,10 +20,10 @@ import DeleteIcon from "@mui/icons-material/Delete";
 import DownloadIcon from "@mui/icons-material/Download";
 import {
   useTask, useAddTaskComment, useSetAssignee, useUpdateTask, useUploadAttachment, useDeleteAttachment, useTasks,
-  useDeleteTask,
+  useDeleteTask, useUpdateTaskComment,
 } from "./hooks.js";
 import { useCan } from "../../core/rbac/can.js";
-import { downloadAttachment, type ProjectMember } from "../../core/api/projetos.js";
+import { downloadAttachment, type ProjectMember, type Comment } from "../../core/api/projetos.js";
 import { fmtBytes, fmtMinutes } from "./format.js";
 import { CustomFieldsEditor } from "../../core/ui/CustomFieldsEditor.js";
 
@@ -51,6 +52,7 @@ export function TaskDetailDialog({ taskId, projectId, members, onClose }: Props)
   const upload = useUploadAttachment(taskId ?? "");
   const removeAttachment = useDeleteAttachment(taskId ?? "");
   const removeTask = useDeleteTask(taskId ?? "", projectId);
+  const updateComment = useUpdateTaskComment(taskId ?? "", projectId);
 
   const [comment, setComment] = useState("");
   const [hours, setHours] = useState("");
@@ -88,7 +90,13 @@ export function TaskDetailDialog({ taskId, projectId, members, onClose }: Props)
         <DialogContent><CircularProgress /></DialogContent>
       ) : (
         <>
-          <DialogTitle>{task.title}</DialogTitle>
+          <TaskTitle
+            key={task.id}
+            title={task.title}
+            canEdit={canEdit}
+            onSave={(value) => updateTask.mutate({ title: value })}
+            saving={updateTask.isPending}
+          />
           <DialogContent>
             <Stack spacing={2} sx={{ mt: 1 }}>
               <TaskDescription
@@ -184,15 +192,13 @@ export function TaskDetailDialog({ taskId, projectId, members, onClose }: Props)
               <Divider textAlign="left"><Typography variant="caption">Comentários e apontamentos</Typography></Divider>
               <List dense>
                 {task.comments.map((c) => (
-                  <ListItem key={c.id} disableGutters>
-                    <ListItemText
-                      primary={c.body}
-                      secondary={
-                        `${c.author_name ?? "—"} — ${new Date(c.created_at).toLocaleString("pt-BR")}` +
-                        ((c.minutes ?? 0) > 0 ? ` · ${fmtMinutes(c.minutes)}` : "")
-                      }
-                    />
-                  </ListItem>
+                  <TaskCommentItem
+                    key={c.id}
+                    comment={c}
+                    canEdit={canEdit}
+                    saving={updateComment.isPending}
+                    onSave={(body, minutes) => updateComment.mutateAsync({ commentId: c.id, body, minutes })}
+                  />
                 ))}
                 {task.comments.length === 0 && <Typography variant="caption" color="text.secondary">Sem comentários.</Typography>}
               </List>
@@ -313,5 +319,144 @@ function TaskDescription({
         )}
       </Stack>
     </Box>
+  );
+}
+
+/**
+ * Título da tarefa, editável no próprio cabeçalho do diálogo (lápis, Salvar e
+ * Cancelar) para quem pode editar a tarefa.
+ *
+ * @param props - Título atual, permissão, callback de salvar e estado de envio.
+ * @returns O cabeçalho do diálogo.
+ */
+function TaskTitle({
+  title, canEdit, onSave, saving,
+}: {
+  title: string;
+  canEdit: boolean;
+  onSave: (value: string) => void;
+  saving: boolean;
+}): JSX.Element {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(title);
+
+  if (editing) {
+    return (
+      <DialogTitle>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <TextField
+            size="small" fullWidth autoFocus label="Título da tarefa"
+            value={draft} onChange={(e) => setDraft(e.target.value)}
+          />
+          <Button
+            size="small" variant="contained" disabled={!draft.trim() || saving}
+            onClick={() => { onSave(draft.trim()); setEditing(false); }}
+          >
+            Salvar
+          </Button>
+          <Button size="small" onClick={() => { setDraft(title); setEditing(false); }}>Cancelar</Button>
+        </Stack>
+      </DialogTitle>
+    );
+  }
+
+  return (
+    <DialogTitle>
+      <Stack direction="row" spacing={0.5} alignItems="center">
+        <Box component="span" sx={{ flexGrow: 1 }}>{title}</Box>
+        {canEdit && (
+          <IconButton size="small" aria-label="editar título da tarefa" onClick={() => { setDraft(title); setEditing(true); }}>
+            <EditIcon fontSize="small" />
+          </IconButton>
+        )}
+      </Stack>
+    </DialogTitle>
+  );
+}
+
+/**
+ * Um comentário/apontamento da tarefa. Quem pode editar a tarefa pode corrigir
+ * o texto e o tempo (horas e minutos) depois de registrado.
+ *
+ * @param props - Comentário, permissão, estado de envio e callback de salvar.
+ * @returns O item da lista.
+ */
+function TaskCommentItem({
+  comment, canEdit, saving, onSave,
+}: {
+  comment: Comment & { author_name: string | null };
+  canEdit: boolean;
+  saving: boolean;
+  onSave: (body: string, minutes: number) => Promise<unknown>;
+}): JSX.Element {
+  const [editing, setEditing] = useState(false);
+  const [body, setBody] = useState(comment.body);
+  const [hours, setHours] = useState("");
+  const [minutes, setMinutes] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  function startEdit(): void {
+    const total = comment.minutes ?? 0;
+    setBody(comment.body);
+    setHours(String(Math.floor(total / 60)));
+    setMinutes(String(total % 60));
+    setError(null);
+    setEditing(true);
+  }
+
+  const h = Number(hours || 0);
+  const m = Number(minutes || 0);
+  const valid = Number.isInteger(h) && Number.isInteger(m) && h >= 0 && m >= 0 && body.trim() !== "";
+
+  function save(): void {
+    setError(null);
+    onSave(body.trim(), h * 60 + m)
+      .then(() => setEditing(false))
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Falha ao salvar o comentário."));
+  }
+
+  if (editing) {
+    return (
+      <ListItem disableGutters sx={{ display: "block" }}>
+        <Stack spacing={1}>
+          <TextField
+            size="small" fullWidth multiline maxRows={4} autoFocus label="Comentário"
+            value={body} onChange={(e) => setBody(e.target.value)}
+          />
+          <Stack direction="row" spacing={1} alignItems="center">
+            <TextField
+              size="small" type="number" label="Horas" sx={{ width: 100 }} inputProps={{ min: 0, step: 1 }}
+              value={hours} onChange={(e) => setHours(e.target.value)}
+            />
+            <TextField
+              size="small" type="number" label="Minutos" sx={{ width: 100 }} inputProps={{ min: 0, step: 1 }}
+              value={minutes} onChange={(e) => setMinutes(e.target.value)}
+            />
+            <Button size="small" variant="contained" disabled={!valid || saving} onClick={save}>Salvar</Button>
+            <Button size="small" disabled={saving} onClick={() => setEditing(false)}>Cancelar</Button>
+          </Stack>
+          {error && <Alert severity="error">{error}</Alert>}
+        </Stack>
+      </ListItem>
+    );
+  }
+
+  return (
+    <ListItem
+      disableGutters
+      secondaryAction={canEdit ? (
+        <IconButton size="small" aria-label="editar comentário" onClick={startEdit}>
+          <EditIcon fontSize="small" />
+        </IconButton>
+      ) : undefined}
+    >
+      <ListItemText
+        primary={comment.body}
+        secondary={
+          `${comment.author_name ?? "—"} — ${new Date(comment.created_at).toLocaleString("pt-BR")}` +
+          ((comment.minutes ?? 0) > 0 ? ` · ${fmtMinutes(comment.minutes)}` : "")
+        }
+      />
+    </ListItem>
   );
 }

@@ -24,7 +24,9 @@ import {
   createTask, updateTask, getTask, listTasksByProject, moveTask, deleteTask, type TaskStatus,
 } from "../../modules/projetos/task-service.js";
 import { setAssignee } from "../../modules/projetos/assignment-service.js";
-import { addTaskComment, addProjectComment, listTaskComments } from "../../modules/projetos/comment-service.js";
+import {
+  addTaskComment, addProjectComment, listTaskComments, getTaskComment, updateTaskComment,
+} from "../../modules/projetos/comment-service.js";
 import {
   saveAttachment, listAttachments, getAttachment, attachmentPath, deleteAttachment, removeTaskUploads,
 } from "../../modules/projetos/attachment-service.js";
@@ -354,6 +356,29 @@ export function registerProjetosRoutes(app: FastifyInstance, pool: Pool): void {
         return addTaskComment(c, request.params.taskId, request.userId!, request.body.body, request.body.minutes ?? 0);
       });
       return reply.status(201).send(comment);
+    },
+  );
+
+  // Edição do comentário/apontamento (texto e tempo): qualquer participante do
+  // projeto que pode editar a tarefa.
+  app.patch<{ Params: { commentId: string }; Body: { body?: string; minutes?: number } }>(
+    "/api/projetos/task-comments/:commentId",
+    async (request, reply) => {
+      const updated = await withTransaction(pool, async (c) => {
+        await authorize(c, request.userId, "projetos:tarefa:editar");
+        const current = await getTaskComment(c, request.params.commentId);
+        if (!current) return null;
+        await assertProjectAccess(c, request.userId, current.project_id);
+        const b = request.body ?? {};
+        const patch: Parameters<typeof updateTaskComment>[2] = {};
+        if (b.body !== undefined) patch.body = b.body;
+        if (b.minutes !== undefined) patch.minutes = b.minutes;
+        return updateTaskComment(c, request.params.commentId, patch, request.userId);
+      });
+      if (!updated) {
+        return reply.status(404).send({ code: "PROJ_COMMENT_NOT_FOUND", message: "Comentário não encontrado.", details: {} });
+      }
+      return reply.send(updated);
     },
   );
 
