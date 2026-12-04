@@ -229,6 +229,15 @@ export function updateTask(taskId: string, patch: {
   return request<Task>(`/api/projetos/tasks/${taskId}`, { method: "PATCH", body: patch });
 }
 
+/**
+ * Exclui uma tarefa, junto com seus comentários, tempo apontado e anexos.
+ *
+ * @param taskId - `id` da tarefa.
+ */
+export function deleteTask(taskId: string): Promise<void> {
+  return request<void>(`/api/projetos/tasks/${taskId}`, { method: "DELETE" });
+}
+
 /** Move uma tarefa de coluna. */
 export function moveTask(taskId: string, status: TaskStatus, position?: number): Promise<Task> {
   return request<Task>(`/api/projetos/tasks/${taskId}/move`, { method: "PATCH", body: { status, position } });

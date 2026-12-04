@@ -177,6 +177,33 @@ export function attachmentPath(att: AttachmentWithProject): string {
 }
 
 /**
+ * Resolve o diretório em disco que guarda os anexos de uma tarefa.
+ *
+ * @param projectId - `id` do projeto da tarefa.
+ * @param taskId - `id` da tarefa.
+ * @returns Caminho absoluto do diretório (pode não existir).
+ */
+export function taskUploadsDir(projectId: string, taskId: string): string {
+  return path.join(uploadsDir(), "projetos", projectId, taskId);
+}
+
+/**
+ * Remove do disco o diretório de anexos de uma tarefa já excluída do banco.
+ * Best-effort: diretório ausente ou falha de remoção não geram erro, porque a
+ * exclusão lógica já foi confirmada.
+ *
+ * @param projectId - `id` do projeto da tarefa.
+ * @param taskId - `id` da tarefa.
+ */
+export async function removeTaskUploads(projectId: string, taskId: string): Promise<void> {
+  try {
+    await fs.rm(taskUploadsDir(projectId, taskId), { recursive: true, force: true });
+  } catch {
+    // Arquivos órfãos não impedem a exclusão lógica.
+  }
+}
+
+/**
  * Exclui um anexo: remove o arquivo do disco (se existir) e os metadados. Audita.
  *
  * @param client - Cliente PostgreSQL.

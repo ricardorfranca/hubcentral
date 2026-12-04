@@ -11,7 +11,7 @@ import {
   listProjects, getProject, createProject, updateProject, archiveProject, unarchiveProject,
   addResource, removeResource,
   addMember, removeMember, addProjectComment,
-  listTasks, createTask, getTask, updateTask, moveTask, setAssignee,
+  listTasks, createTask, getTask, updateTask, moveTask, deleteTask, setAssignee,
   addTaskComment, uploadAttachment, deleteAttachment,
   getProjectsDashboard,
   type TaskStatus,
@@ -145,6 +145,23 @@ export function useUpdateTask(taskId: string, projectId: string) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: keys.task(taskId) });
       qc.invalidateQueries({ queryKey: keys.tasks(projectId) });
+    },
+  });
+}
+
+/**
+ * Exclui uma tarefa. Atualiza o quadro e o projeto (o total de horas e o custo
+ * mudam quando a tarefa tinha tempo apontado) e descarta o cache da tarefa.
+ */
+export function useDeleteTask(taskId: string, projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => deleteTask(taskId),
+    onSuccess: () => {
+      qc.removeQueries({ queryKey: keys.task(taskId) });
+      qc.invalidateQueries({ queryKey: keys.tasks(projectId) });
+      qc.invalidateQueries({ queryKey: keys.project(projectId) });
+      qc.invalidateQueries({ queryKey: keys.dashboard });
     },
   });
 }

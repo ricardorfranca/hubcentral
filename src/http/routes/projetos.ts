@@ -21,12 +21,12 @@ import {
 } from "../../modules/projetos/project-service.js";
 import { addMember, removeMember, listMembers } from "../../modules/projetos/member-service.js";
 import {
-  createTask, updateTask, getTask, listTasksByProject, moveTask, type TaskStatus,
+  createTask, updateTask, getTask, listTasksByProject, moveTask, deleteTask, type TaskStatus,
 } from "../../modules/projetos/task-service.js";
 import { setAssignee } from "../../modules/projetos/assignment-service.js";
 import { addTaskComment, addProjectComment, listTaskComments } from "../../modules/projetos/comment-service.js";
 import {
-  saveAttachment, listAttachments, getAttachment, attachmentPath, deleteAttachment,
+  saveAttachment, listAttachments, getAttachment, attachmentPath, deleteAttachment, removeTaskUploads,
 } from "../../modules/projetos/attachment-service.js";
 import { generateProjectReport, projectsDashboard } from "../../modules/projetos/report-service.js";
 import { createReadStream } from "node:fs";
@@ -292,6 +292,24 @@ export function registerProjetosRoutes(app: FastifyInstance, pool: Pool): void {
       return reply.status(404).send({ code: "PROJ_TASK_NOT_FOUND", message: "Tarefa não encontrada.", details: {} });
     }
     return reply.send(task);
+  });
+
+  // Exclusão de tarefa: qualquer participante do projeto com o namespace. Apaga
+  // comentários, tempo apontado e anexos da tarefa; os arquivos dos anexos são
+  // removidos do disco só depois do commit.
+  app.delete<{ Params: { taskId: string } }>("/api/projetos/tasks/:taskId", async (request, reply) => {
+    const deleted = await withTransaction(pool, async (c) => {
+      await authorize(c, request.userId, "projetos:tarefa:excluir");
+      const current = await getTask(c, request.params.taskId);
+      if (!current) return null;
+      await assertProjectAccess(c, request.userId, current.project_id);
+      return deleteTask(c, request.params.taskId, request.userId);
+    });
+    if (!deleted) {
+      return reply.status(404).send({ code: "PROJ_TASK_NOT_FOUND", message: "Tarefa não encontrada.", details: {} });
+    }
+    await removeTaskUploads(deleted.task.project_id, deleted.task.id);
+    return reply.status(204).send();
   });
 
   app.patch<{ Params: { taskId: string }; Body: { status: TaskStatus; position?: number } }>(

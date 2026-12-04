@@ -4,20 +4,22 @@
  *
  * Diálogo de detalhe de tarefa (2.0): título/descrição, prazo, responsável
  * único, visibilidade, dependência, comentários (com apontamento de tempo em
- * horas/minutos) e anexos. Mostra o total de tempo apontado.
+ * horas/minutos) e anexos. Mostra o total de tempo apontado. Permite excluir a
+ * tarefa, com confirmação que informa o que será perdido.
  */
 
 import { useState } from "react";
 import {
-  Dialog, DialogTitle, DialogContent, DialogActions, Button, Stack, Typography, Divider,
+  Dialog, DialogTitle, DialogContent, DialogContentText, DialogActions, Button, Stack, Typography, Divider,
   List, ListItem, ListItemText, IconButton, TextField, MenuItem, CircularProgress,
-  FormControlLabel, Switch, Chip, Box,
+  FormControlLabel, Switch, Chip, Box, Alert,
 } from "@mui/material";
 import EditIcon from "@mui/icons-material/Edit";
 import DeleteIcon from "@mui/icons-material/Delete";
 import DownloadIcon from "@mui/icons-material/Download";
 import {
   useTask, useAddTaskComment, useSetAssignee, useUpdateTask, useUploadAttachment, useDeleteAttachment, useTasks,
+  useDeleteTask,
 } from "./hooks.js";
 import { useCan } from "../../core/rbac/can.js";
 import { downloadAttachment, type ProjectMember } from "../../core/api/projetos.js";
@@ -48,10 +50,12 @@ export function TaskDetailDialog({ taskId, projectId, members, onClose }: Props)
   const updateTask = useUpdateTask(taskId ?? "", projectId);
   const upload = useUploadAttachment(taskId ?? "");
   const removeAttachment = useDeleteAttachment(taskId ?? "");
+  const removeTask = useDeleteTask(taskId ?? "", projectId);
 
   const [comment, setComment] = useState("");
   const [hours, setHours] = useState("");
   const [minutes, setMinutes] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   if (!taskId) return null;
 
@@ -60,6 +64,14 @@ export function TaskDetailDialog({ taskId, projectId, members, onClose }: Props)
   const canEdit = can("projetos:tarefa:editar");
   const canUpload = can("projetos:anexo:enviar");
   const canDeleteAtt = can("projetos:anexo:excluir");
+  const canDeleteTask = can("projetos:tarefa:excluir");
+
+  /** Exclui a tarefa e fecha o diálogo; em caso de erro, mantém a confirmação aberta com a mensagem. */
+  function doDeleteTask(): void {
+    removeTask.mutate(undefined, {
+      onSuccess: () => { setConfirmDelete(false); onClose(); },
+    });
+  }
 
   const memberName = (id: string | null): string => id ? (members.find((m) => m.user_id === id)?.full_name ?? id) : "—";
 
@@ -200,8 +212,43 @@ export function TaskDetailDialog({ taskId, projectId, members, onClose }: Props)
             </Stack>
           </DialogContent>
           <DialogActions>
+            {canDeleteTask && (
+              <Button color="error" startIcon={<DeleteIcon />} onClick={() => { removeTask.reset(); setConfirmDelete(true); }} sx={{ mr: "auto" }}>
+                Excluir tarefa
+              </Button>
+            )}
             <Button onClick={onClose}>Fechar</Button>
           </DialogActions>
+
+          <Dialog open={confirmDelete} onClose={() => { if (!removeTask.isPending) setConfirmDelete(false); }} maxWidth="xs" fullWidth>
+            <DialogTitle>Excluir tarefa?</DialogTitle>
+            <DialogContent>
+              <DialogContentText>
+                A tarefa <strong>{task.title}</strong> será excluída definitivamente. Isso não pode ser desfeito.
+              </DialogContentText>
+              {(task.minutes_total > 0 || task.comments.length > 0 || task.attachments.length > 0) && (
+                <Alert severity="warning" sx={{ mt: 2 }}>
+                  Também serão apagados:
+                  <ul style={{ margin: "4px 0 0", paddingLeft: 20 }}>
+                    {task.minutes_total > 0 && (
+                      <li><strong>{fmtMinutes(task.minutes_total)}</strong> de tempo registrado (sai do total de horas e do custo do projeto)</li>
+                    )}
+                    {task.comments.length > 0 && <li>{task.comments.length} comentário(s)</li>}
+                    {task.attachments.length > 0 && <li>{task.attachments.length} anexo(s)</li>}
+                  </ul>
+                </Alert>
+              )}
+              {removeTask.isError && (
+                <Alert severity="error" sx={{ mt: 2 }}>{removeTask.error.message}</Alert>
+              )}
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={() => setConfirmDelete(false)} disabled={removeTask.isPending}>Cancelar</Button>
+              <Button color="error" variant="contained" onClick={doDeleteTask} disabled={removeTask.isPending}>
+                Excluir
+              </Button>
+            </DialogActions>
+          </Dialog>
         </>
       )}
     </Dialog>

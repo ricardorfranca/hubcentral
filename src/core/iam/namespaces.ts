@@ -82,6 +82,7 @@ export const PROJETOS_NAMESPACES: readonly string[] = [
   "projetos:tarefa:editar",
   "projetos:tarefa:mover",
   "projetos:tarefa:atribuir",
+  "projetos:tarefa:excluir",
   "projetos:comentario:criar",
   "projetos:anexo:enviar",
   "projetos:anexo:baixar",
@@ -92,7 +93,8 @@ export const PROJETOS_NAMESPACES: readonly string[] = [
 /**
  * Baseline de PARTICIPANTE do Módulo de Projetos: os namespaces que um usuário
  * precisa para operar um projeto do qual participa (dono ou membro), incluindo
- * `projetos:projeto:editar` (editar título e tempo estimado).
+ * `projetos:projeto:editar` (editar título e tempo estimado) e
+ * `projetos:tarefa:excluir` (excluir tarefa do projeto).
  *
  * É um subconjunto de {@link PROJETOS_NAMESPACES}. Fica de fora
  * `projetos:membros:gerenciar`: gerir membros é uma ação mais privilegiada e
@@ -101,8 +103,9 @@ export const PROJETOS_NAMESPACES: readonly string[] = [
  * `assertProjectAccess` (dono OU membro OU superadmin), de modo que ter este
  * baseline NÃO autoriza um não-participante a editar um projeto alheio.
  *
- * Usado pelo provisionamento de novos usuários (`inviteUser`) e espelhado pela
- * migration que concede o baseline aos usuários já existentes.
+ * Usado pelo provisionamento de novos usuários (`inviteUser`) e espelhado pelas
+ * migrations que concedem o baseline aos usuários já existentes
+ * (1737000042000 e, para `projetos:tarefa:excluir`, 1737000043000).
  */
 export const PROJETOS_PARTICIPANT_NAMESPACES: readonly string[] = [
   "projetos:projeto:visualizar",
@@ -114,6 +117,7 @@ export const PROJETOS_PARTICIPANT_NAMESPACES: readonly string[] = [
   "projetos:tarefa:editar",
   "projetos:tarefa:mover",
   "projetos:tarefa:atribuir",
+  "projetos:tarefa:excluir",
   "projetos:comentario:criar",
   "projetos:anexo:enviar",
   "projetos:anexo:baixar",

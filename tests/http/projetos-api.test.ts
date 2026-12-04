@@ -275,6 +275,100 @@ describe("Projetos — tarefas, membros e anexos", () => {
   });
 });
 
+describe("Projetos — exclusão de tarefa", () => {
+  it("membro comum exclui tarefa com tempo, comentário e anexo; limpa dependência, arquivos e audita", async () => {
+    // Membro provisionado via inviteUser: recebe `projetos:tarefa:excluir` no baseline.
+    const owner = await makeUser(true);
+    const membro = await makeInvitedUser();
+
+    const created = await app.inject({ method: "POST", url: "/api/projetos", headers: auth(owner.token), payload: { name: "Excluir" } });
+    const projectId = created.json().id;
+    await app.inject({ method: "POST", url: `/api/projetos/${projectId}/members`, headers: auth(owner.token), payload: { user_id: membro.id } });
+
+    const alvo = await app.inject({ method: "POST", url: `/api/projetos/${projectId}/tasks`, headers: auth(membro.token), payload: { title: "Alvo" } });
+    const taskId = alvo.json().id as string;
+    const dependente = await app.inject({
+      method: "POST", url: `/api/projetos/${projectId}/tasks`, headers: auth(membro.token),
+      payload: { title: "Dependente", depends_on_task_id: taskId },
+    });
+    const dependenteId = dependente.json().id as string;
+
+    // Tempo apontado + anexo na tarefa a excluir.
+    const comment = await app.inject({ method: "POST", url: `/api/projetos/tasks/${taskId}/comments`, headers: auth(membro.token), payload: { body: "trabalho", minutes: 90 } });
+    expect(comment.statusCode).toBe(201);
+    const upload = await uploadFile(taskId, membro.token, "nota.txt", "text/plain", Buffer.from("conteudo"));
+    expect(upload.statusCode).toBe(201);
+    const attId = upload.json().id as string;
+    const taskDir = path.join(uploadsDir, "projetos", projectId, taskId);
+    await expect(fs.stat(taskDir)).resolves.toBeTruthy();
+
+    const del = await app.inject({ method: "DELETE", url: `/api/projetos/tasks/${taskId}`, headers: auth(membro.token) });
+    expect(del.statusCode).toBe(204);
+
+    // A tarefa e o anexo não existem mais; a pasta de anexos foi removida.
+    const get = await app.inject({ method: "GET", url: `/api/projetos/tasks/${taskId}`, headers: auth(membro.token) });
+    expect(get.statusCode).toBe(404);
+    const download = await app.inject({ method: "GET", url: `/api/projetos/attachments/${attId}`, headers: auth(membro.token) });
+    expect(download.statusCode).toBe(404);
+    await expect(fs.stat(taskDir)).rejects.toThrow();
+
+    // A tarefa dependente continua, sem dependência.
+    const dep = await app.inject({ method: "GET", url: `/api/projetos/tasks/${dependenteId}`, headers: auth(membro.token) });
+    expect(dep.statusCode).toBe(200);
+    expect(dep.json().depends_on_task_id).toBeNull();
+
+    // Auditoria registra o que foi perdido.
+    const { rows } = await getTestPool().query<{ user_id: string; payload_before: { title: string; minutes: number; comments: number; attachments: number } }>(
+      `SELECT user_id, payload_before FROM core.system_logs
+       WHERE action = 'PROJ_TAREFA_EXCLUIDA' AND payload_before->>'task_id' = $1`,
+      [taskId],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.user_id).toBe(membro.id);
+    expect(rows[0]!.payload_before).toMatchObject({ title: "Alvo", minutes: 90, comments: 1, attachments: 1 });
+
+    // Excluir de novo: 404.
+    const again = await app.inject({ method: "DELETE", url: `/api/projetos/tasks/${taskId}`, headers: auth(membro.token) });
+    expect(again.statusCode).toBe(404);
+  });
+
+  it("nega exclusão a não-participante (403) e a quem não tem o namespace (403)", async () => {
+    const owner = await makeUser(true);
+    const estranho = await makeInvitedUser();
+    const semPermissao = await makeUser(false);
+
+    const created = await app.inject({ method: "POST", url: "/api/projetos", headers: auth(owner.token), payload: { name: "Alheio" } });
+    const projectId = created.json().id;
+    const task = await app.inject({ method: "POST", url: `/api/projetos/${projectId}/tasks`, headers: auth(owner.token), payload: { title: "T" } });
+    const taskId = task.json().id;
+
+    const porEstranho = await app.inject({ method: "DELETE", url: `/api/projetos/tasks/${taskId}`, headers: auth(estranho.token) });
+    expect(porEstranho.statusCode).toBe(403);
+    expect(porEstranho.json().code).toBe("PROJ_ACCESS_DENIED");
+
+    const semNs = await app.inject({ method: "DELETE", url: `/api/projetos/tasks/${taskId}`, headers: auth(semPermissao.token) });
+    expect(semNs.statusCode).toBe(403);
+
+    // A tarefa continua lá.
+    const get = await app.inject({ method: "GET", url: `/api/projetos/tasks/${taskId}`, headers: auth(owner.token) });
+    expect(get.statusCode).toBe(200);
+  });
+
+  it("bloqueia exclusão em projeto arquivado (409 PROJ_ARCHIVED)", async () => {
+    const owner = await makeUser(true);
+    const created = await app.inject({ method: "POST", url: "/api/projetos", headers: auth(owner.token), payload: { name: "Arq" } });
+    const projectId = created.json().id;
+    const task = await app.inject({ method: "POST", url: `/api/projetos/${projectId}/tasks`, headers: auth(owner.token), payload: { title: "T" } });
+    const taskId = task.json().id;
+    const archived = await app.inject({ method: "POST", url: `/api/projetos/${projectId}/archive`, headers: auth(owner.token) });
+    expect(archived.statusCode).toBe(200);
+
+    const del = await app.inject({ method: "DELETE", url: `/api/projetos/tasks/${taskId}`, headers: auth(owner.token) });
+    expect(del.statusCode).toBe(409);
+    expect(del.json().code).toBe("PROJ_ARCHIVED");
+  });
+});
+
 /** Monta um POST multipart de arquivo para a rota de anexos. */
 async function uploadFile(
   taskId: string,

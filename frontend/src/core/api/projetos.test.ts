@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
-import { downloadAttachment, updateProject } from "./projetos.js";
+import { deleteTask, downloadAttachment, updateProject } from "./projetos.js";
 import { useSessionStore } from "../auth/session-store.js";
 
 /**
@@ -7,8 +7,9 @@ import { useSessionStore } from "../auth/session-store.js";
  *
  * Testes do cliente de Projetos: o download de anexo precisa enviar o header
  * Authorization Bearer (a rota exige token; uma navegação por href sem token
- * falharia com 401); e a edição de projeto (`updateProject`) precisa enviar o
- * PATCH com título e tempo estimado.
+ * falharia com 401); a edição de projeto (`updateProject`) precisa enviar o
+ * PATCH com título e tempo estimado; e a exclusão de tarefa (`deleteTask`)
+ * precisa enviar o DELETE com token e aceitar a resposta 204.
  */
 
 describe("downloadAttachment", () => {
@@ -69,5 +70,30 @@ describe("updateProject", () => {
     expect(init.method).toBe("PATCH");
     expect((init.headers as Record<string, string>)["Authorization"]).toBe("Bearer tok-123");
     expect(JSON.parse(init.body as string)).toEqual({ name: "Novo", estimated_minutes: 1200 });
+  });
+});
+
+describe("deleteTask", () => {
+  beforeEach(() => {
+    useSessionStore.getState().clear();
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("faz DELETE da tarefa com Authorization Bearer e aceita 204", async () => {
+    useSessionStore.getState().setSession("tok-123", { id: "u1", email: "a@b.com", role: "operator", password_set: true }, []);
+
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(deleteTask("t1")).resolves.toBeUndefined();
+
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("/api/projetos/tasks/t1");
+    expect(init.method).toBe("DELETE");
+    expect((init.headers as Record<string, string>)["Authorization"]).toBe("Bearer tok-123");
   });
 });

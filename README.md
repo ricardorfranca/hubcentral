@@ -203,7 +203,7 @@ Autenticação por Bearer token de sessão (obtido no login). Rotas protegidas e
 | GET/POST/DELETE | `/api/projetos/:id/members[/:userId]` | Gerenciar membros |
 | POST | `/api/projetos/:id/comments` | Comentar no projeto |
 | GET/POST | `/api/projetos/:id/tasks` | Tarefas (Kanban) / criar |
-| GET/PATCH | `/api/projetos/tasks/:taskId` | Detalhe / editar tarefa |
+| GET/PATCH/DELETE | `/api/projetos/tasks/:taskId` | Detalhe / editar / excluir tarefa (exclui também comentários, tempo apontado e anexos) |
 | PATCH | `/api/projetos/tasks/:taskId/move` | Mover de coluna |
 | POST/DELETE | `/api/projetos/tasks/:taskId/assignees[/:userId]` | Atribuir/desatribuir |
 | POST | `/api/projetos/tasks/:taskId/comments` | Comentar na tarefa |

@@ -364,6 +364,65 @@ export async function moveTask(
   return task;
 }
 
+/** Resumo do que foi apagado junto com a tarefa (para auditoria). */
+export interface DeletedTaskSummary {
+  task: Task;
+  comments: number;
+  minutes: number;
+  attachments: number;
+}
+
+/**
+ * Exclui uma tarefa. Bloqueia se o projeto estiver arquivado.
+ *
+ * Apaga em cascata (FK) os comentários, o tempo apontado neles, os metadados
+ * dos anexos e os responsáveis; tarefas que dependiam desta ficam sem
+ * dependência (`ON DELETE SET NULL`). Remove também os valores de campos
+ * personalizados da tarefa, que não têm FK. Os ARQUIVOS dos anexos não são
+ * removidos aqui: o chamador os apaga depois do commit (ver
+ * `removeTaskUploads`), para que um rollback não deixe metadados sem arquivo.
+ * Audita com o resumo do que foi perdido.
+ *
+ * @param client - Cliente PostgreSQL.
+ * @param taskId - `id` da tarefa.
+ * @param actorUserId - Autor.
+ * @returns O resumo da tarefa excluída, ou `null` se ela não existe.
+ * @throws {DomainError} `PROJ_ARCHIVED` se o projeto estiver arquivado.
+ */
+export async function deleteTask(
+  client: PoolClient,
+  taskId: string,
+  actorUserId: string | null = null,
+): Promise<DeletedTaskSummary | null> {
+  const current = await getTask(client, taskId);
+  if (!current) return null;
+  await assertNotArchived(client, current.project_id);
+
+  const { rows } = await client.query<{ comments: number; minutes: number; attachments: number }>(
+    `SELECT
+       (SELECT COUNT(*) FROM mod_projetos.task_comments WHERE task_id = $1)::int AS comments,
+       (SELECT COALESCE(SUM(minutes), 0) FROM mod_projetos.task_comments WHERE task_id = $1)::int AS minutes,
+       (SELECT COUNT(*) FROM mod_projetos.task_attachments WHERE task_id = $1)::int AS attachments`,
+    [taskId],
+  );
+  const stats = rows[0] ?? { comments: 0, minutes: 0, attachments: 0 };
+
+  await client.query(
+    `DELETE FROM core.entity_custom_field_values WHERE entity = 'projetos_task' AND entity_id = $1`,
+    [taskId],
+  );
+  await client.query(`DELETE FROM mod_projetos.tasks WHERE id = $1`, [taskId]);
+
+  await auditLog(client, {
+    userId: actorUserId, module: "projetos", action: "PROJ_TAREFA_EXCLUIDA",
+    payloadBefore: {
+      task_id: taskId, project_id: current.project_id, title: current.title, status: current.status,
+      comments: stats.comments, minutes: stats.minutes, attachments: stats.attachments,
+    },
+  });
+  return { task: current, ...stats };
+}
+
 /** Retorna o nome (ou e-mail) de um usuário, para as anotações automáticas. */
 async function userName(client: PoolClient, userId: string | null): Promise<string> {
   if (!userId) return "Sistema";
