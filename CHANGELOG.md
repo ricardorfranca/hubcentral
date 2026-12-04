@@ -15,7 +15,8 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O formato se
 
 ### Operação
 
-- **Novas migrações de banco: execute `npm run migrate:up`.** São duas. A primeira concede o baseline de permissões de Projetos (visualizar/criar/editar/arquivar projeto, tarefas, comentários, anexos e notificações) aos usuários **não-superadministradores já existentes**, para que membros atuais passem a editar título e tempo estimado dos projetos de que participam. Idempotente; não altera superadministradores nem usuários excluídos. A gestão de membros (`projetos:membros:gerenciar`) não faz parte do baseline. A segunda concede `projetos:tarefa:excluir` aos mesmos usuários, para que os participantes atuais possam excluir tarefas; também idempotente.
+- **Novas migrações de banco: execute `npm run migrate:up`.** São três. A primeira concede o baseline de permissões de Projetos (visualizar/criar/editar/arquivar projeto, tarefas, comentários, anexos e notificações) aos usuários **não-superadministradores já existentes**, para que membros atuais passem a editar título e tempo estimado dos projetos de que participam. Idempotente; não altera superadministradores nem usuários excluídos. A gestão de membros (`projetos:membros:gerenciar`) não faz parte do baseline. A segunda concede `projetos:tarefa:excluir` aos mesmos usuários, para que os participantes atuais possam excluir tarefas; também idempotente. A terceira concede `projetos:tarefa:excluir` também aos superadministradores: a anterior os deixava de fora e, como o frontend mostra o botão pela lista de permissões gravada, o "Excluir tarefa" não aparecia para eles.
+- **Permissões novas só aparecem após novo login.** A lista de permissões que a interface usa é carregada no login. Usuários que já estavam logados antes da atualização precisam sair e entrar de novo para ver o botão "Excluir tarefa".
 
 ## [0.15.0] - 2026-10-15
 

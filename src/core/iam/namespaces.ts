@@ -105,7 +105,8 @@ export const PROJETOS_NAMESPACES: readonly string[] = [
  *
  * Usado pelo provisionamento de novos usuários (`inviteUser`) e espelhado pelas
  * migrations que concedem o baseline aos usuários já existentes
- * (1737000042000 e, para `projetos:tarefa:excluir`, 1737000043000).
+ * (1737000042000 e, para `projetos:tarefa:excluir`, 1737000043000; os
+ * superadmins recebem `projetos:tarefa:excluir` pela 1737000044000).
  */
 export const PROJETOS_PARTICIPANT_NAMESPACES: readonly string[] = [
   "projetos:projeto:visualizar",
