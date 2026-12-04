@@ -207,6 +207,7 @@ Autenticação por Bearer token de sessão (obtido no login). Rotas protegidas e
 | PATCH | `/api/projetos/tasks/:taskId/move` | Mover de coluna |
 | POST/DELETE | `/api/projetos/tasks/:taskId/assignees[/:userId]` | Atribuir/desatribuir |
 | POST | `/api/projetos/tasks/:taskId/comments` | Comentar na tarefa |
+| PATCH | `/api/projetos/task-comments/:commentId` | Editar texto e/ou tempo (minutos) de um comentário/apontamento |
 | POST/GET/DELETE | `/api/projetos/tasks/:taskId/attachments`, `/api/projetos/attachments/:id` | Anexos (upload/download/excluir) |
 
 ### Núcleo — notificações e configurações

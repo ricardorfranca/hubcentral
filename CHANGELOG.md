@@ -2,6 +2,17 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue o versionamento semântico (SemVer).
 
+## [0.15.2] - 2026-12-04
+
+### Adicionado
+
+- **Editar o título da tarefa.** No diálogo da tarefa, o título ganhou o lápis com Salvar/Cancelar, para quem pode editar a tarefa (`projetos:tarefa:editar`). Título em branco é rejeitado (`PROJ_TASK_INVALID_TITLE`), e a troca de título fica na auditoria (`PROJ_TAREFA_EDITADA`, com o título antigo e o novo).
+- **Corrigir o tempo e o texto de um apontamento já registrado.** Cada comentário da tarefa ganhou o lápis para editar o texto e o tempo (horas e minutos). Qualquer participante do projeto com `projetos:tarefa:editar` pode corrigir qualquer apontamento. O novo tempo entra no total da tarefa, no total de horas e no custo do projeto. A edição fica na auditoria (`PROJ_COMENTARIO_TAREFA_EDITADO`), com texto e minutos antigos e novos. Rota: `PATCH /api/projetos/task-comments/:commentId`.
+
+### Operação
+
+- Sem migração de banco: a edição usa a permissão que já existe (`projetos:tarefa:editar`).
+
 ## [0.15.1] - 2026-12-04
 
 ### Adicionado
