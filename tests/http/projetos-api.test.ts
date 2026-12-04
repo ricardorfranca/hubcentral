@@ -423,7 +423,7 @@ describe("Projetos — edição do título da tarefa e do apontamento", () => {
     const { rows } = await getTestPool().query<{ user_id: string; payload_before: { minutes: number }; payload_after: { minutes: number } }>(
       `SELECT user_id, payload_before, payload_after FROM core.system_logs
        WHERE action = 'PROJ_COMENTARIO_TAREFA_EDITADO' AND payload_after->>'comment_id' = $1
-       ORDER BY created_at`,
+       ORDER BY timestamp`,
       [commentId],
     );
     expect(rows).toHaveLength(2);
