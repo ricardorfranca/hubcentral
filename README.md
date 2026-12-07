@@ -96,6 +96,8 @@ Variáveis de ambiente (ver `.env.example`):
 |----------|-----------|
 | `DATABASE_URL` | URL de conexão PostgreSQL (`postgres://user:pass@host:porta/db`) |
 | `PORT` | Porta da API HTTP (default `3000`) |
+| `HOST` | Interface em que a API escuta (default `127.0.0.1`: só o nginx local acessa) |
+| `LOG_LEVEL` | Nível do log (default `warn`) |
 
 ## Banco de dados e migrations
 
@@ -105,12 +107,11 @@ As migrations ficam em `migrations/` (SQL puro, gerenciadas por node-pg-migrate)
 # Aplicar todas as migrations (usa DATABASE_URL)
 npm run migrate:up
 
-# Reverter a última
-npm run migrate:down
-
 # Criar uma nova migration (SQL)
 npm run migrate:create -- nome-da-migration
 ```
+
+Os arquivos `*.down.sql` são **rollback manual** (`psql -f`): o `migrate:up`, o instalador e os testes os ignoram. Veja [docs/SEGURANCA.md](docs/SEGURANCA.md#rollback-de-uma-migration).
 
 ## Executando
 
@@ -140,12 +141,14 @@ Os testes usam **property-based testing** (fast-check) para validar as proprieda
 
 Autenticação por Bearer token de sessão (obtido no login). Rotas protegidas exigem `Authorization: Bearer <token>`.
 
+**Toda rota nova precisa ser classificada em `src/http/access-policy.ts`** (pública, chave de API, login ou namespaces). Rota sem classificação é recusada com 403, e o teste `tests/http/access-policy.test.ts` acusa. Regras e pendências de segurança: [docs/SEGURANCA.md](docs/SEGURANCA.md).
+
 ### Autenticação (IAM)
 
 | Método | Rota | Descrição |
 |--------|------|-----------|
 | POST | `/api/auth/login` | Login por e-mail/senha; retorna token e `must_change_password` |
-| POST | `/api/auth/set-password` | Define senha (primeiro acesso ou troca) |
+| POST | `/api/auth/set-password` | Define senha (primeiro acesso ou troca; a troca exige `current_password`) |
 | POST | `/api/auth/logout` | Revoga a sessão do token |
 
 ### Contatos e segmentos (core)

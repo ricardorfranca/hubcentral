@@ -27,6 +27,13 @@ beforeAll(async () => {
   // Define a senha via serviço (hash correto) e loga.
   const { setPassword } = await import("../../src/core/iam/identity-service.js");
   await withClient(async (client) => setPassword(client, userId, "senha123"));
+  // Desde a política default-deny, as rotas de Contatos e CRM exigem os
+  // namespaces: o usuário de teste (não superadmin) recebe todo o catálogo.
+  const { grantNamespace } = await import("../../src/core/iam/rbac.js");
+  const { ALL_NAMESPACES } = await import("../../src/core/iam/namespaces.js");
+  await withClient(async (client) => {
+    for (const ns of ALL_NAMESPACES) await grantNamespace(client, userId, ns);
+  });
 
   const login = await app.inject({
     method: "POST",
@@ -236,5 +243,49 @@ describe("API do CRM — recursos adicionais", () => {
     const sla = await app.inject({ method: "GET", url: "/api/crm/reports/sla", headers: auth() });
     expect(sla.statusCode).toBe(200);
     expect(sla.json()).toHaveProperty("overdue");
+  });
+});
+
+describe("Política de acesso com banco (default-deny)", () => {
+  /** Cria um usuário com senha definida (sem namespaces) e devolve id e token. */
+  async function plainLogin(passwordSet = true): Promise<{ id: string; token: string }> {
+    const email = `pol-${Math.random().toString(36).slice(2)}@example.com`;
+    const { rows } = await getTestPool().query<{ id: string }>(
+      `INSERT INTO core.users (email, full_name, password_set) VALUES ($1, 'Pol', true) RETURNING id`,
+      [email],
+    );
+    const id = rows[0]!.id;
+    const { setPassword } = await import("../../src/core/iam/identity-service.js");
+    await withClient((c) => setPassword(c, id, "senha123"));
+    if (!passwordSet) await getTestPool().query(`UPDATE core.users SET password_set = false WHERE id = $1`, [id]);
+    const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email, password: "senha123" } });
+    return { id, token: login.json().token };
+  }
+
+  it("usuário logado sem o namespace recebe 403 no CRM e em Contatos", async () => {
+    const { token: t } = await plainLogin();
+    const h = { authorization: `Bearer ${t}` };
+    for (const url of ["/api/crm/leads", "/api/crm/opportunities", "/api/contacts"]) {
+      const res = await app.inject({ method: "GET", url, headers: h });
+      expect(res.statusCode, url).toBe(403);
+    }
+  });
+
+  it("usuário desabilitado perde a sessão na hora", async () => {
+    const { id, token: t } = await plainLogin();
+    const h = { authorization: `Bearer ${t}` };
+    expect((await app.inject({ method: "GET", url: "/api/auth/me", headers: h })).statusCode).toBe(200);
+    const { setUserStatus } = await import("../../src/core/iam/identity-service.js");
+    await withClient((c) => setUserStatus(c, id, "disabled"));
+    expect((await app.inject({ method: "GET", url: "/api/auth/me", headers: h })).statusCode).toBe(401);
+  });
+
+  it("com senha temporária só é possível definir a senha", async () => {
+    const { token: t } = await plainLogin(false);
+    const h = { authorization: `Bearer ${t}` };
+    expect((await app.inject({ method: "GET", url: "/api/auth/me", headers: h })).statusCode).toBe(200);
+    const blocked = await app.inject({ method: "GET", url: "/api/projetos", headers: h });
+    expect(blocked.statusCode).toBe(403);
+    expect(blocked.json().code).toBe("AUTH_PASSWORD_CHANGE_REQUIRED");
   });
 });

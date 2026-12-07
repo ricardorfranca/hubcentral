@@ -41,6 +41,9 @@ import {
   type CustomFieldDataType, type CustomFieldEntity,
 } from "../../core/contacts/custom-field-service.js";
 import { authorize, isSuperadmin } from "../../core/iam/rbac.js";
+import type { PoolClient } from "pg";
+import { getTask, assertTaskVisible } from "../../modules/projetos/task-service.js";
+import { assertProjectAccess } from "../../modules/projetos/project-service.js";
 
 /**
  * Registra as rotas de contatos e segmentos na instância Fastify.
@@ -255,7 +258,7 @@ export function registerContactRoutes(app: FastifyInstance, pool: Pool): void {
     async (request, reply) => {
       const entity = requireGenericEntity(request.params.entity);
       const values = await withTransaction(pool, async (c) => {
-        await authorize(c, request.userId, "core:contatos:visualizar");
+        await authorizeEntityRecord(c, request.userId, entity, request.params.entityId, "view");
         return listEntityCustomFieldValues(c, entity, request.params.entityId);
       });
       return reply.send(values);
@@ -268,7 +271,7 @@ export function registerContactRoutes(app: FastifyInstance, pool: Pool): void {
     async (request, reply) => {
       const entity = requireGenericEntity(request.params.entity);
       await withTransaction(pool, async (c) => {
-        await authorize(c, request.userId, "core:contatos:editar");
+        await authorizeEntityRecord(c, request.userId, entity, request.params.entityId, "edit");
         await setEntityCustomFieldValue(c, entity, request.params.entityId, request.params.fieldId, request.body.value);
       });
       return reply.status(204).send();
@@ -281,7 +284,7 @@ export function registerContactRoutes(app: FastifyInstance, pool: Pool): void {
     async (request, reply) => {
       const entity = requireGenericEntity(request.params.entity);
       await withTransaction(pool, async (c) => {
-        await authorize(c, request.userId, "core:contatos:editar");
+        await authorizeEntityRecord(c, request.userId, entity, request.params.entityId, "edit");
         await clearEntityCustomFieldValue(c, entity, request.params.entityId, request.params.fieldId);
       });
       return reply.status(204).send();
@@ -395,6 +398,44 @@ function requireGenericEntity(entity: string): CustomFieldEntity {
     throw new DomainError(ErrorCode.CUSTOM_FIELD_NOT_FOUND, "Entidade de campo personalizado inválida.", { entity });
   }
   return entity;
+}
+
+/**
+ * Autoriza o acesso aos valores de campos personalizados de um registro com a
+ * permissão do MÓDULO dono da entidade (antes usava sempre a de Contatos):
+ *
+ * - `crm_opportunity`: `crm:oportunidades:visualizar` / `crm:oportunidades:editar`.
+ * - `projetos_task`: `projetos:tarefa:visualizar` / `projetos:tarefa:editar`, mais
+ *   participação no projeto e visibilidade da tarefa.
+ *
+ * @param client - Cliente PostgreSQL.
+ * @param userId - `user_id` autenticado.
+ * @param entity - Entidade (genérica, nunca `contact`).
+ * @param entityId - `id` do registro.
+ * @param mode - Leitura ou escrita.
+ */
+async function authorizeEntityRecord(
+  client: PoolClient,
+  userId: string | null,
+  entity: CustomFieldEntity,
+  entityId: string,
+  mode: "view" | "edit",
+): Promise<void> {
+  if (entity === "projetos_task") {
+    await authorize(client, userId, mode === "view" ? "projetos:tarefa:visualizar" : "projetos:tarefa:editar");
+    const task = await getTask(client, entityId);
+    if (!task) {
+      throw new DomainError(ErrorCode.PROJ_TASK_NOT_FOUND, "Tarefa não encontrada.", { task_id: entityId });
+    }
+    await assertProjectAccess(client, userId, task.project_id);
+    await assertTaskVisible(client, userId, task.id);
+    return;
+  }
+  if (entity === "crm_opportunity") {
+    await authorize(client, userId, mode === "view" ? "crm:oportunidades:visualizar" : "crm:oportunidades:editar");
+    return;
+  }
+  throw new DomainError(ErrorCode.RBAC_ACCESS_DENIED, "Acesso negado.", {});
 }
 
 /**

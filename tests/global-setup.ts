@@ -35,7 +35,8 @@ export async function setup(): Promise<() => Promise<void>> {
   // DATABASE_URL; passamos a URL do container para o processo filho.
   await execFileAsync(
     "npx",
-    ["node-pg-migrate", "up", "--no-check-order"],
+    // Os arquivos .down.sql são rollback manual (psql -f), não migrations.
+    ["node-pg-migrate", "up", "--no-check-order", "--ignore-pattern", String.raw`(\..*|.*\.down\.sql)`],
     { env: { ...process.env, DATABASE_URL: url } },
   );
 

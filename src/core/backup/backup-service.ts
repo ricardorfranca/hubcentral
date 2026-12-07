@@ -33,17 +33,44 @@ function databaseUrl(): string {
 }
 
 /**
+ * Conexão para pg_dump/pg_restore SEM a senha na linha de comando (visível em
+ * `ps` para qualquer usuário do servidor): a senha vai pela variável PGPASSWORD.
+ *
+ * @returns A URL sem senha e o ambiente do processo filho.
+ */
+function pgConnection(): { url: string; env: NodeJS.ProcessEnv } {
+  const parsed = new URL(databaseUrl());
+  const password = decodeURIComponent(parsed.password);
+  parsed.password = "";
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  if (password) env.PGPASSWORD = password;
+  return { url: parsed.toString(), env };
+}
+
+/**
  * Gera um pacote de backup (tar.gz) com o dump do banco e os uploads.
+ * O chamador apaga o diretório temporário (`path.dirname` do arquivo) depois de usar.
  *
  * @returns O caminho do arquivo .tar.gz gerado (num diretório temporário).
  */
 export async function createBackup(): Promise<string> {
   const work = await fs.mkdtemp(path.join(os.tmpdir(), "hub-backup-"));
+  try {
+    return await buildArchive(work);
+  } catch (err) {
+    await fs.rm(work, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+/** Monta o pacote dentro do diretório de trabalho. */
+async function buildArchive(work: string): Promise<string> {
   const dumpPath = path.join(work, "database.dump");
   const uploads = uploadsBaseDir();
 
   // Dump do banco em formato custom (compactado, restaurável seletivamente).
-  await execFileAsync("pg_dump", ["--format=custom", "--file", dumpPath, databaseUrl()]);
+  const conn = pgConnection();
+  await execFileAsync("pg_dump", ["--format=custom", "--file", dumpPath, conn.url], { env: conn.env });
 
   // Copia os uploads para dentro do work dir (se existirem).
   const uploadsCopy = path.join(work, "uploads");
@@ -73,7 +100,8 @@ export async function restoreBackup(archivePath: string): Promise<void> {
     await fs.access(dumpPath);
 
     // Restaura o banco, limpando objetos existentes antes.
-    await execFileAsync("pg_restore", ["--clean", "--if-exists", "--no-owner", "--dbname", databaseUrl(), dumpPath]);
+    const conn = pgConnection();
+    await execFileAsync("pg_restore", ["--clean", "--if-exists", "--no-owner", "--dbname", conn.url, dumpPath], { env: conn.env });
 
     // Substitui os uploads.
     const uploadsBackup = path.join(work, "uploads");

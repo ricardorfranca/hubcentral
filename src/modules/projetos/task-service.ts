@@ -292,6 +292,31 @@ export async function listTasksByProject(
 }
 
 /**
+ * Confere se o usuário pode ver uma tarefa específica, com a MESMA regra da
+ * listagem: tarefa visível a todos, ou o usuário é dono do projeto, responsável
+ * pela tarefa ou superadmin. Tarefa restrita para quem não pode vê-la responde
+ * como inexistente (não revela que existe). Chamar depois de `assertProjectAccess`.
+ *
+ * @param client - Cliente PostgreSQL.
+ * @param userId - Usuário autenticado.
+ * @param taskId - `id` da tarefa.
+ * @throws {DomainError} `PROJ_TASK_NOT_FOUND` se não existe ou não é visível.
+ */
+export async function assertTaskVisible(client: PoolClient, userId: string | null, taskId: string): Promise<void> {
+  const { rows } = await client.query<{ visible: boolean }>(
+    `SELECT (t.visible_to_all OR p.owner_user_id = $2 OR t.assignee_user_id = $2) AS visible
+     FROM mod_projetos.tasks t
+     JOIN mod_projetos.projects p ON p.id = t.project_id
+     WHERE t.id = $1`,
+    [taskId, userId],
+  );
+  const row = rows[0];
+  if (row?.visible) return;
+  if (row && userId && (await isSuperadmin(client, userId))) return;
+  throw new DomainError(ErrorCode.PROJ_TASK_NOT_FOUND, "Tarefa não encontrada.", { task_id: taskId });
+}
+
+/**
  * Move uma tarefa para outra coluna (e posição). Bloqueia se o projeto estiver
  * arquivado e se a dependência não estiver finalizada (ao sair de
  * `nao_iniciada`). Registra uma anotação automática e publica

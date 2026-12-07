@@ -19,6 +19,8 @@ export interface HttpErrorBody {
 const STATUS_BY_CODE: Record<string, number> = {
   [ErrorCode.AUTH_UNAUTHORIZED]: 401,
   [ErrorCode.RBAC_ACCESS_DENIED]: 403,
+  [ErrorCode.AUTH_PASSWORD_CHANGE_REQUIRED]: 403,
+  [ErrorCode.AUTH_TOO_MANY_ATTEMPTS]: 429,
   [ErrorCode.CONTACT_NOT_FOUND]: 404,
   [ErrorCode.CUSTOM_FIELD_NOT_FOUND]: 404,
   [ErrorCode.REFERENCE_CONTACT_NOT_FOUND]: 404,
@@ -69,6 +71,19 @@ export function mapError(error: unknown): { status: number; body: HttpErrorBody 
   if (error instanceof DomainError) {
     const status = STATUS_BY_CODE[error.code] ?? 400;
     return { status, body: error.toJSON() };
+  }
+  // Erros do próprio Fastify com status 4xx (JSON malformado, corpo grande
+  // demais, tipo de conteúdo não suportado): mantém o status, com mensagem genérica.
+  const statusCode = (error as { statusCode?: unknown } | null)?.statusCode;
+  if (typeof statusCode === "number" && statusCode >= 400 && statusCode < 500) {
+    return {
+      status: statusCode,
+      body: {
+        code: statusCode === 413 ? "REQUEST_TOO_LARGE" : "BAD_REQUEST",
+        message: statusCode === 413 ? "Requisição grande demais." : "Requisição inválida.",
+        details: {},
+      },
+    };
   }
   return {
     status: 500,

@@ -113,6 +113,14 @@ export const ErrorCode = {
   AUTH_UNAUTHORIZED: "AUTH_UNAUTHORIZED",
   /** Ação negada por falta do namespace RBAC exigido (Req 10.4, 11.5). */
   RBAC_ACCESS_DENIED: "RBAC_ACCESS_DENIED",
+  /** O usuário ainda está com a senha temporária: só pode definir a senha. */
+  AUTH_PASSWORD_CHANGE_REQUIRED: "AUTH_PASSWORD_CHANGE_REQUIRED",
+  /** Muitas tentativas de login falhas; aguarde antes de tentar de novo. */
+  AUTH_TOO_MANY_ATTEMPTS: "AUTH_TOO_MANY_ATTEMPTS",
+  /** Senha atual incorreta ao trocar a senha. */
+  IAM_WRONG_CURRENT_PASSWORD: "IAM_WRONG_CURRENT_PASSWORD",
+  /** Identificador na URL em formato inválido (esperado UUID). */
+  VALIDATION_INVALID_ID: "VALIDATION_INVALID_ID",
   /** Credenciais inválidas no login. */
   IAM_INVALID_CREDENTIALS: "IAM_INVALID_CREDENTIALS",
   /** E-mail já cadastrado ao provisionar usuário. */

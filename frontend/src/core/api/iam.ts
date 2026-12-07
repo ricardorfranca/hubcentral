@@ -46,14 +46,17 @@ export function listUserOptions(): Promise<UserOption[]> {
   return request<UserOption[]>("/api/users/options");
 }
 
-/** Convida um novo usuário. */
-export function inviteUser(email: string, fullName: string, role: UserRole): Promise<AdminUser> {
-  return request<AdminUser>("/api/iam/users", { method: "POST", body: { email, full_name: fullName, role } });
+/**
+ * Convida um novo usuário. A resposta traz a senha temporária gerada (só nesta
+ * resposta), para o administrador repassar se o e-mail não chegar.
+ */
+export function inviteUser(email: string, fullName: string, role: UserRole): Promise<AdminUser & { temp_password: string }> {
+  return request<AdminUser & { temp_password: string }>("/api/iam/users", { method: "POST", body: { email, full_name: fullName, role } });
 }
 
-/** Reenvia o convite de um usuário. */
-export function resendInvite(id: string): Promise<void> {
-  return request<void>(`/api/iam/users/${id}/resend`, { method: "POST" });
+/** Reenvia o convite de um usuário, com nova senha temporária. */
+export function resendInvite(id: string): Promise<{ temp_password: string }> {
+  return request<{ temp_password: string }>(`/api/iam/users/${id}/resend`, { method: "POST" });
 }
 
 /** Altera papel, status, ramal, nome e/ou e-mail de um usuário. */

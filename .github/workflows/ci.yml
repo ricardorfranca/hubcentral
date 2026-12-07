@@ -1,8 +1,9 @@
 name: CI
 
 on:
+  # Toda branch roda o CI: dá para validar uma correção antes de juntar no main.
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
     branches: [main]
 
@@ -18,9 +19,9 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
-      # Observação: os testes do backend usam Testcontainers (Postgres via Docker)
-      # e são executados localmente/num runner dedicado. No CI padrão validamos
-      # typecheck e build, que são determinísticos e independem de Docker/rede.
+      # Testes do backend: usam Testcontainers (Postgres 15 via Docker), que o
+      # runner ubuntu-latest já tem. Antes ficavam fora do CI.
+      - run: npm test
 
   frontend:
     runs-on: ubuntu-latest

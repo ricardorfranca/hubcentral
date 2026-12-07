@@ -11,7 +11,9 @@ import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { withTransaction } from "../../core/db/pool.js";
 import { authorize } from "../../core/iam/rbac.js";
-import { listSettings, setSetting, resolveValue } from "../../core/settings/settings-service.js";
+import {
+  listSettings, setSetting, resolveValue, getSetting, maskSetting, isSecretSettingKey, SECRET_MASK,
+} from "../../core/settings/settings-service.js";
 import { verifyConnection, sendEmail } from "../../core/email/email-service.js";
 import { verifySms, sendSms } from "../../core/sms/sms-service.js";
 import { promises as fs } from "node:fs";
@@ -50,7 +52,8 @@ export function registerSettingsRoutes(app: FastifyInstance, pool: Pool): void {
       await authorize(c, request.userId, CONFIG_NS);
       return listSettings(c, request.query.module ? { module: request.query.module } : {});
     });
-    return reply.send(items);
+    // Senhas e chaves de integração nunca voltam ao navegador: só a máscara.
+    return reply.send(items.map(maskSetting));
   });
 
   // Serve arquivos públicos de branding (logotipo). Restrito ao subdiretório
@@ -66,6 +69,9 @@ export function registerSettingsRoutes(app: FastifyInstance, pool: Pool): void {
       const ext = file.split(".").pop()?.toLowerCase();
       const types: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml" };
       void reply.header("Content-Type", types[ext ?? "png"] ?? "application/octet-stream");
+      // SVG pode conter script: aberto direto no navegador, roda isolado (sandbox),
+      // sem acesso à sessão do portal. Como <img> o logotipo continua aparecendo.
+      void reply.header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
       return reply.send(data);
     } catch {
       return reply.status(404).send({ code: "SETTING_NOT_FOUND", message: "Arquivo não encontrado.", details: {} });
@@ -135,9 +141,15 @@ export function registerSettingsRoutes(app: FastifyInstance, pool: Pool): void {
     async (request, reply) => {
       const updated = await withTransaction(pool, async (c) => {
         await authorize(c, request.userId, CONFIG_NS);
-        return setSetting(c, request.params.key, request.body.value ?? null, request.userId);
+        const value = request.body?.value ?? null;
+        // A tela devolve a máscara quando o segredo não foi alterado: mantém o atual.
+        if (isSecretSettingKey(request.params.key) && value === SECRET_MASK) {
+          const current = await getSetting(c, request.params.key);
+          if (current) return current;
+        }
+        return setSetting(c, request.params.key, value, request.userId);
       });
-      return reply.send(updated);
+      return reply.send(maskSetting(updated));
     },
   );
 }

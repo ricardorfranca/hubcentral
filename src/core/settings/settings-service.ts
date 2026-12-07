@@ -28,6 +28,25 @@ export interface Setting {
   updated_by: string | null;
 }
 
+/** Valor exibido no lugar de um segredo já preenchido (a API nunca devolve o segredo). */
+export const SECRET_MASK = "••••••••";
+
+/** Indica se a chave guarda um segredo (senha, chave de API, token). */
+export function isSecretSettingKey(key: string): boolean {
+  return /\.(password|api_key|secret|token)$/.test(key);
+}
+
+/**
+ * Copia a configuração trocando o valor de um segredo pela máscara.
+ *
+ * @param setting - Configuração como persistida.
+ * @returns A configuração segura para enviar ao navegador.
+ */
+export function maskSetting(setting: Setting): Setting {
+  if (!isSecretSettingKey(setting.key)) return setting;
+  return { ...setting, value: setting.value ? SECRET_MASK : setting.value };
+}
+
 const COLUMNS =
   "key, module, value, value_type, label, description, default_value, updated_at, updated_by";
 
@@ -196,8 +215,9 @@ export async function setSetting(
     userId: actorUserId,
     module: "core",
     action: "CONFIG_ALTERADA",
-    payloadBefore: { key, value: before.value },
-    payloadAfter: { key, value: after.value },
+    // Segredos não vão para a auditoria em claro.
+    payloadBefore: { key, value: isSecretSettingKey(key) && before.value ? "[segredo]" : before.value },
+    payloadAfter: { key, value: isSecretSettingKey(key) && after.value ? "[segredo]" : after.value },
   });
   return after;
 }

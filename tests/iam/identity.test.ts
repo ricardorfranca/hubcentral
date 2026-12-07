@@ -8,7 +8,7 @@ import {
   resendInvite,
   setPassword,
   authenticate,
-  TEMP_PASSWORD,
+  generateTempPassword,
   RESEND_COOLDOWN_MS,
 } from "../../src/core/iam/identity-service.js";
 import {
@@ -32,11 +32,11 @@ afterAll(async () => {
 });
 
 let seq = 0;
-async function invite(client: PoolClient): Promise<{ id: string; email: string }> {
+async function invite(client: PoolClient): Promise<{ id: string; email: string; tempPassword: string }> {
   seq += 1;
   const email = `iam${seq}-${Math.random().toString(36).slice(2)}@example.com`;
   const u = await inviteUser(client, { email, full_name: `User ${seq}`, role: "operator" });
-  return { id: u.id, email };
+  return { id: u.id, email, tempPassword: u.temp_password };
 }
 
 describe("Senha (scrypt)", () => {
@@ -65,19 +65,26 @@ describe("Senha (scrypt)", () => {
   });
 
   it("política mínima: rejeita senhas curtas", () => {
-    expect(isValidPassword("12345")).toBe(false);
-    expect(isValidPassword("123456")).toBe(true);
+    expect(isValidPassword("1234567")).toBe(false);
+    expect(isValidPassword("12345678")).toBe(true);
   });
 });
 
 describe("Provisionamento e autenticação", () => {
   it("convite cria usuário com senha temporária e password_set=false", async () => {
     await withRollback(async (client) => {
-      const { id, email } = await invite(client);
-      const user = await authenticate(client, email, TEMP_PASSWORD);
+      const { id, email, tempPassword } = await invite(client);
+      const user = await authenticate(client, email, tempPassword);
       expect(user.id).toBe(id);
       expect(user.password_set).toBe(false);
     });
+  });
+
+  it("cada convite gera uma senha temporária diferente e forte", () => {
+    const a = generateTempPassword();
+    const b = generateTempPassword();
+    expect(a).not.toBe(b);
+    expect(a).toHaveLength(12);
   });
 
   it("e-mail duplicado é rejeitado", async () => {

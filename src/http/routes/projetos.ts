@@ -21,7 +21,7 @@ import {
 } from "../../modules/projetos/project-service.js";
 import { addMember, removeMember, listMembers } from "../../modules/projetos/member-service.js";
 import {
-  createTask, updateTask, getTask, listTasksByProject, moveTask, deleteTask, type TaskStatus,
+  createTask, updateTask, getTask, listTasksByProject, moveTask, deleteTask, assertTaskVisible, type TaskStatus,
 } from "../../modules/projetos/task-service.js";
 import { setAssignee } from "../../modules/projetos/assignment-service.js";
 import {
@@ -260,6 +260,7 @@ export function registerProjetosRoutes(app: FastifyInstance, pool: Pool): void {
       const task = await getTask(c, request.params.taskId);
       if (!task) return null;
       await assertProjectAccess(c, request.userId, task.project_id);
+      await assertTaskVisible(c, request.userId, task.id);
       const comments = await listTaskComments(c, task.id);
       const attachments = await listAttachments(c, task.id);
       const minutesTotal = comments.reduce((s, cm) => s + (cm.minutes ?? 0), 0);
@@ -281,6 +282,7 @@ export function registerProjetosRoutes(app: FastifyInstance, pool: Pool): void {
       const current = await getTask(c, request.params.taskId);
       if (!current) return null;
       await assertProjectAccess(c, request.userId, current.project_id);
+      await assertTaskVisible(c, request.userId, current.id);
       const patch: Parameters<typeof updateTask>[2] = {};
       if (b.title !== undefined) patch.title = b.title;
       if (b.description !== undefined) patch.description = b.description;
@@ -305,6 +307,7 @@ export function registerProjetosRoutes(app: FastifyInstance, pool: Pool): void {
       const current = await getTask(c, request.params.taskId);
       if (!current) return null;
       await assertProjectAccess(c, request.userId, current.project_id);
+      await assertTaskVisible(c, request.userId, current.id);
       return deleteTask(c, request.params.taskId, request.userId);
     });
     if (!deleted) {
@@ -322,6 +325,7 @@ export function registerProjetosRoutes(app: FastifyInstance, pool: Pool): void {
         const current = await getTask(c, request.params.taskId);
         if (!current) return null;
         await assertProjectAccess(c, request.userId, current.project_id);
+        await assertTaskVisible(c, request.userId, current.id);
         return moveTask(c, request.params.taskId, request.body.status, request.body.position, request.userId);
       });
       if (!task) {
@@ -338,7 +342,10 @@ export function registerProjetosRoutes(app: FastifyInstance, pool: Pool): void {
       await withTransaction(pool, async (c) => {
         await authorize(c, request.userId, "projetos:tarefa:atribuir");
         const task = await getTask(c, request.params.taskId);
-        if (task) await assertProjectAccess(c, request.userId, task.project_id);
+        if (task) {
+          await assertProjectAccess(c, request.userId, task.project_id);
+          await assertTaskVisible(c, request.userId, task.id);
+        }
         return setAssignee(c, request.params.taskId, request.body.user_id, request.userId);
       });
       return reply.status(204).send();
@@ -352,7 +359,10 @@ export function registerProjetosRoutes(app: FastifyInstance, pool: Pool): void {
       const comment = await withTransaction(pool, async (c) => {
         await authorize(c, request.userId, "projetos:comentario:criar");
         const task = await getTask(c, request.params.taskId);
-        if (task) await assertProjectAccess(c, request.userId, task.project_id);
+        if (task) {
+          await assertProjectAccess(c, request.userId, task.project_id);
+          await assertTaskVisible(c, request.userId, task.id);
+        }
         return addTaskComment(c, request.params.taskId, request.userId!, request.body.body, request.body.minutes ?? 0);
       });
       return reply.status(201).send(comment);
@@ -369,6 +379,7 @@ export function registerProjetosRoutes(app: FastifyInstance, pool: Pool): void {
         const current = await getTaskComment(c, request.params.commentId);
         if (!current) return null;
         await assertProjectAccess(c, request.userId, current.project_id);
+        await assertTaskVisible(c, request.userId, current.task_id);
         const b = request.body ?? {};
         const patch: Parameters<typeof updateTaskComment>[2] = {};
         if (b.body !== undefined) patch.body = b.body;
@@ -418,6 +429,7 @@ export function registerProjetosRoutes(app: FastifyInstance, pool: Pool): void {
       const task = await getTask(c, request.params.taskId);
       if (!task) return null;
       await assertProjectAccess(c, request.userId, task.project_id);
+      await assertTaskVisible(c, request.userId, task.id);
       return saveAttachment(
         c,
         { taskId: task.id, projectId: task.project_id, originalName: file.filename, mimeType: file.mimetype, content },
@@ -436,6 +448,7 @@ export function registerProjetosRoutes(app: FastifyInstance, pool: Pool): void {
       const a = await getAttachment(c, request.params.id);
       if (!a) return null;
       await assertProjectAccess(c, request.userId, a.project_id);
+      await assertTaskVisible(c, request.userId, a.task_id);
       return a;
     });
     if (!att) {
@@ -452,6 +465,7 @@ export function registerProjetosRoutes(app: FastifyInstance, pool: Pool): void {
       const a = await getAttachment(c, request.params.id);
       if (!a) return false;
       await assertProjectAccess(c, request.userId, a.project_id);
+      await assertTaskVisible(c, request.userId, a.task_id);
       return deleteAttachment(c, request.params.id, request.userId);
     });
     if (!removed) {

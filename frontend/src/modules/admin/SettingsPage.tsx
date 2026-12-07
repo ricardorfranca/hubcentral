@@ -170,7 +170,8 @@ function SettingEditor({ setting }: { setting: Setting }): JSX.Element {
   const isBool = setting.value_type === "bool";
   const isColor = setting.key.endsWith("_color");
   const isLogo = setting.key === "core.branding.logo_url";
-  const isSecret = setting.key.endsWith(".password");
+  // Segredos chegam mascarados da API; salvar sem alterar mantém o valor atual.
+  const isSecret = /\.(password|api_key|secret|token)$/.test(setting.key);
   const dirty = value !== effective;
   const setBranding = useBrandingStore((s) => s.setBranding);
   const persist = (v: string): void => {

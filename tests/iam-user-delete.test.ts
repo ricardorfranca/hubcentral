@@ -452,7 +452,8 @@ describe("DELETE /api/iam/users/:id (rota)", () => {
     expect(res.json().code).toBe("IAM_REASSIGN_TARGET_NOT_FOUND");
   });
 
-  it(":id malformado (não-UUID) -> 404, não 500", async () => {
+  it(":id malformado (não-UUID) -> 400, não 500", async () => {
+    // Desde a política de acesso central, ids malformados são recusados com 400.
     const auth = { authorization: `Bearer ${adminToken}` };
     const target = await makePlainUser();
     const res = await app.inject({
@@ -461,8 +462,8 @@ describe("DELETE /api/iam/users/:id (rota)", () => {
       headers: auth,
       payload: { reassign_to_user_id: target },
     });
-    expect(res.statusCode).toBe(404);
-    expect(res.json().code).toBe("IAM_USER_NOT_FOUND");
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe("VALIDATION_INVALID_ID");
   });
 
   it("reassign_to_user_id malformado -> 404, não 500", async () => {

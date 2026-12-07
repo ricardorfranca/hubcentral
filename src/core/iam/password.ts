@@ -12,8 +12,8 @@ import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 const SALT_BYTES = 16;
 /** Tamanho da chave derivada em bytes. */
 const KEY_LEN = 64;
-/** Comprimento mínimo de senha (§5.6 do CRM: mínimo 6 caracteres). */
-export const MIN_PASSWORD_LENGTH = 6;
+/** Comprimento mínimo de senha (era 6; elevado a 8 na revisão de segurança). */
+export const MIN_PASSWORD_LENGTH = 8;
 
 /**
  * Indica se uma senha atende à política mínima de comprimento.

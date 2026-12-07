@@ -23,8 +23,9 @@ import { registerBackupRoutes } from "./routes/backup.js";
 import { registerImportExportRoutes } from "./routes/import-export.js";
 import { registerCommsRoutes } from "./routes/comms.js";
 import { registerApiKeyRoutes, registerExternalApiRoutes } from "./routes/api-keys.js";
-import { validateSession } from "../core/iam/session-service.js";
+import { resolveSession } from "../core/iam/session-service.js";
 import { resolveApiKey } from "../core/iam/api-key-service.js";
+import { enforcePolicy, unclassifiedRoutes, type ResolvedPrincipal } from "./access-policy.js";
 
 /** Extensão do request com o principal autenticado (usuário ou chave de API). */
 declare module "fastify" {
@@ -33,6 +34,10 @@ declare module "fastify" {
     userId: string | null;
     /** `id` da chave de API autenticada (integração externa), ou `null`. */
     apiKeyId: string | null;
+  }
+  interface FastifyInstance {
+    /** Rotas registradas (`"MÉTODO url"`), para conferir a política de acesso. */
+    routeKeys: string[];
   }
 }
 
@@ -46,36 +51,39 @@ function extractToken(request: FastifyRequest): string | null {
   return null;
 }
 
+const ANONYMOUS: ResolvedPrincipal = { userId: null, apiKeyId: null, role: null, passwordSet: true };
+
 /**
  * Resolve o principal autenticado a partir do token. Primeiro tenta uma sessão
- * de usuário (IAM, `core.sessions`); se não for uma sessão válida, tenta uma
- * chave de API ativa (`core.api_keys`). Retorna qual principal foi resolvido.
+ * de usuário (IAM, `core.sessions`, usuário ativo); se não for uma sessão
+ * válida, tenta uma chave de API ativa (`core.api_keys`).
  *
  * @param pool - Pool de conexões.
  * @param request - Requisição Fastify.
- * @returns `{ userId, apiKeyId }`, ambos possivelmente `null`.
+ * @returns O principal (campos `null` quando anônimo).
  */
-async function resolvePrincipal(
-  pool: Pool,
-  request: FastifyRequest,
-): Promise<{ userId: string | null; apiKeyId: string | null }> {
+async function resolvePrincipal(pool: Pool, request: FastifyRequest): Promise<ResolvedPrincipal> {
   const token = extractToken(request);
-  if (!token) return { userId: null, apiKeyId: null };
+  if (!token) return ANONYMOUS;
   const client = await pool.connect();
   try {
-    try {
-      const userId = await validateSession(client, token);
-      return { userId, apiKeyId: null };
-    } catch {
-      // Não é uma sessão de usuário: tenta como chave de API.
+    const session = await resolveSession(client, token);
+    if (session) {
+      return { userId: session.userId, apiKeyId: null, role: session.role, passwordSet: session.passwordSet };
     }
     const apiKeyId = await resolveApiKey(client, token);
-    return { userId: null, apiKeyId };
+    return { ...ANONYMOUS, apiKeyId };
   } catch {
-    return { userId: null, apiKeyId: null };
+    return ANONYMOUS;
   } finally {
     client.release();
   }
+}
+
+/** Nível de log: silencioso nos testes; `warn` (erros e alertas) ou `LOG_LEVEL` no resto. */
+function logLevel(): string {
+  if (process.env.LOG_LEVEL) return process.env.LOG_LEVEL;
+  return process.env.VITEST || process.env.NODE_ENV === "test" ? "silent" : "warn";
 }
 
 /**
@@ -90,8 +98,26 @@ export function buildApp(pool: Pool): FastifyInstance {
   // O Assistente de Importação reenvia as linhas já parseadas como JSON na etapa
   // de execução; elevamos o limite de corpo para acomodar lotes grandes.
   const app = Fastify({
-    logger: false,
+    // Log estruturado (journald). Segredos de autenticação nunca vão para o log.
+    logger: {
+      level: logLevel(),
+      redact: ["req.headers.authorization", 'req.headers["x-api-key"]', "req.headers.cookie"],
+    },
+    // O nginx local repassa o IP real do cliente (usado no limite de tentativas de login).
+    trustProxy: ["127.0.0.1", "::1"],
     bodyLimit: Number(process.env.JSON_BODY_LIMIT_BYTES ?? 52_428_800), // 50 MiB
+  });
+
+  // Coleta as rotas registradas para conferir a política de acesso.
+  app.decorate("routeKeys", [] as string[]);
+  app.addHook("onRoute", (route) => {
+    for (const method of [route.method].flat()) app.routeKeys.push(`${method} ${route.url}`);
+  });
+  app.addHook("onReady", async () => {
+    const missing = unclassifiedRoutes(app.routeKeys);
+    if (missing.length > 0) {
+      app.log.error({ routes: missing }, "Rotas sem política de acesso (serão recusadas).");
+    }
   });
 
   // Upload de anexos (multipart). O limite de tamanho efetivo é validado no
@@ -100,18 +126,34 @@ export function buildApp(pool: Pool): FastifyInstance {
     limits: { fileSize: Number(process.env.UPLOADS_MAX_BYTES ?? 26_214_400) },
   });
 
-  // Resolve o principal autenticado (usuário ou chave de API) antes de cada handler.
+  // Resolve o principal (usuário ou chave de API) e aplica a política de acesso
+  // ANTES de ler o corpo: requisição sem permissão é recusada logo de saída.
   app.decorateRequest("userId", null);
   app.decorateRequest("apiKeyId", null);
-  app.addHook("preHandler", async (request) => {
-    const { userId, apiKeyId } = await resolvePrincipal(pool, request);
-    request.userId = userId;
-    request.apiKeyId = apiKeyId;
+  app.addHook("onRequest", async (request) => {
+    const principal = await resolvePrincipal(pool, request);
+    request.userId = principal.userId;
+    request.apiKeyId = principal.apiKeyId;
+    await enforcePolicy(pool, request, principal);
   });
 
-  // Converte erros de domínio em respostas HTTP padronizadas.
-  app.setErrorHandler((error, _request, reply) => {
+  // Cabeçalhos de segurança em todas as respostas da API.
+  app.addHook("onSend", async (request, reply) => {
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("X-Frame-Options", "DENY");
+    reply.header("Referrer-Policy", "no-referrer");
+    if (request.url.startsWith("/api/") && !reply.hasHeader("Cache-Control")) {
+      reply.header("Cache-Control", "no-store");
+    }
+  });
+
+  // Converte erros de domínio em respostas HTTP padronizadas. Erros inesperados
+  // (500) vão para o log com a pilha, sem expor detalhes ao cliente.
+  app.setErrorHandler((error, request, reply) => {
     const { status, body } = mapError(error);
+    if (status >= 500) {
+      request.log.error({ err: error, route: request.routeOptions.url, method: request.method }, "Erro interno");
+    }
     void reply.status(status).send(body);
   });
 

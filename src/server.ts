@@ -35,7 +35,11 @@ async function main(): Promise<void> {
   });
 
   const port = Number(process.env.PORT ?? 3000);
-  await app.listen({ port, host: "0.0.0.0" });
+  // Só o nginx local fala com o Node: por padrão escuta apenas em 127.0.0.1
+  // (antes 0.0.0.0, o que expunha a porta 3000 direto na internet, sem nginx).
+  // HOST=0.0.0.0 no .env volta ao comportamento antigo, se algum dia for preciso.
+  const host = process.env.HOST ?? "127.0.0.1";
+  await app.listen({ port, host });
 
   const shutdown = async (): Promise<void> => {
     worker.stop();

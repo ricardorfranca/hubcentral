@@ -28,6 +28,20 @@ export function dmConversationId(a: string, b: string): string {
   return `dm_${min}_${max}`;
 }
 
+/**
+ * Indica se o usuário participa da conversa: o grupo é de todos com acesso às
+ * conversas; uma DM (`dm_{a}_{b}`) só dos dois envolvidos. Qualquer outro id é recusado.
+ *
+ * @param conversationId - `conversation_id` pedido.
+ * @param userId - `user_id` autenticado.
+ * @returns `true` se pode ler/escrever na conversa.
+ */
+export function canAccessConversation(conversationId: string, userId: string): boolean {
+  if (conversationId === GROUP_CONVERSATION) return true;
+  const parts = conversationId.split("_");
+  return parts.length === 3 && parts[0] === "dm" && (parts[1] === userId || parts[2] === userId);
+}
+
 /** Mensagem persistida. */
 export interface Message {
   id: string;

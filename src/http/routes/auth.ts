@@ -9,10 +9,12 @@
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { withTransaction } from "../../core/db/pool.js";
-import { authenticate, setPassword } from "../../core/iam/identity-service.js";
-import { createSession, revokeSession } from "../../core/iam/session-service.js";
+import { authenticate, setPassword, verifyCurrentPassword } from "../../core/iam/identity-service.js";
+import { createSession, revokeSession, revokeUserSessions } from "../../core/iam/session-service.js";
 import { listUserPermissions } from "../../core/iam/rbac.js";
 import { getUserById } from "../../core/iam/identity-service.js";
+import { DomainError, ErrorCode } from "../../core/errors.js";
+import { LoginRateLimiter } from "../login-rate-limit.js";
 
 /** Extrai o token Bearer do header Authorization, se presente. */
 function bearerToken(authorization: string | undefined): string | null {
@@ -28,15 +30,37 @@ function bearerToken(authorization: string | undefined): string | null {
  * @param pool - Pool de conexões.
  */
 export function registerAuthRoutes(app: FastifyInstance, pool: Pool): void {
+  const limiter = new LoginRateLimiter();
+
   // Login: valida credenciais e cria uma sessão. Sinaliza se precisa trocar senha.
+  // Tentativas falhas são limitadas por e-mail e por IP (proteção contra força bruta).
   app.post<{ Body: { email: string; password: string } }>("/api/auth/login", async (request, reply) => {
-    const { email, password } = request.body;
-    const result = await withTransaction(pool, async (client) => {
-      const user = await authenticate(client, email, password);
-      const session = await createSession(client, user.id);
-      const permissions = await listUserPermissions(client, user.id);
-      return { user, session, permissions };
-    });
+    const email = typeof request.body?.email === "string" ? request.body.email : "";
+    const password = typeof request.body?.password === "string" ? request.body.password : "";
+    const waitMs = limiter.retryAfterMs(email, request.ip);
+    if (waitMs > 0) {
+      reply.header("Retry-After", String(Math.ceil(waitMs / 1000)));
+      throw new DomainError(
+        ErrorCode.AUTH_TOO_MANY_ATTEMPTS,
+        "Muitas tentativas de login. Aguarde alguns minutos e tente de novo.",
+        { retry_after_seconds: Math.ceil(waitMs / 1000) },
+      );
+    }
+    let result;
+    try {
+      result = await withTransaction(pool, async (client) => {
+        const user = await authenticate(client, email, password);
+        const session = await createSession(client, user.id);
+        const permissions = await listUserPermissions(client, user.id);
+        return { user, session, permissions };
+      });
+    } catch (err) {
+      if (err instanceof DomainError && err.code === ErrorCode.IAM_INVALID_CREDENTIALS) {
+        limiter.recordFailure(email, request.ip);
+      }
+      throw err;
+    }
+    limiter.recordSuccess(email);
     return reply.send({
       token: result.session.token,
       expires_at: result.session.expiresAt,
@@ -51,13 +75,23 @@ export function registerAuthRoutes(app: FastifyInstance, pool: Pool): void {
     });
   });
 
-  // Definição de senha (primeiro acesso ou troca). Requer autenticação.
-  app.post<{ Body: { new_password: string } }>("/api/auth/set-password", async (request, reply) => {
+  // Definição de senha (primeiro acesso ou troca). Requer autenticação. Quem já
+  // tem senha definitiva precisa informar a senha atual (uma sessão roubada não
+  // basta para trocar a senha). As outras sessões do usuário são encerradas.
+  app.post<{ Body: { new_password: string; current_password?: string } }>("/api/auth/set-password", async (request, reply) => {
     const userId = request.userId;
     if (!userId) {
       return reply.status(401).send({ code: "AUTH_UNAUTHORIZED", message: "Requisição não autenticada.", details: {} });
     }
-    await withTransaction(pool, (client) => setPassword(client, userId, request.body.new_password));
+    const token = bearerToken(request.headers.authorization) ?? undefined;
+    await withTransaction(pool, async (client) => {
+      const user = await getUserById(client, userId);
+      if (user?.password_set) {
+        await verifyCurrentPassword(client, userId, request.body?.current_password ?? "");
+      }
+      await setPassword(client, userId, request.body?.new_password ?? "");
+      await revokeUserSessions(client, userId, token);
+    });
     return reply.status(204).send();
   });
 

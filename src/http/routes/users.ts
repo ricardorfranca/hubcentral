@@ -17,8 +17,34 @@ import {
 } from "../../core/iam/identity-service.js";
 import { authorize, listUserPermissions, setUserPermissions } from "../../core/iam/rbac.js";
 import { ALL_NAMESPACES } from "../../core/iam/namespaces.js";
-import { TEMP_PASSWORD } from "../../core/iam/identity-service.js";
+import { revokeUserSessions } from "../../core/iam/session-service.js";
 import { sendEmail } from "../../core/email/email-service.js";
+
+/**
+ * Envia o e-mail de convite com a senha temporária. Best-effort: SMTP ausente
+ * ou indisponível não impede o convite (o administrador recebe a senha na tela).
+ *
+ * @param pool - Pool de conexões.
+ * @param email - Destinatário.
+ * @param fullName - Nome do convidado.
+ * @param tempPassword - Senha temporária gerada.
+ */
+async function sendInviteEmail(pool: Pool, email: string, fullName: string, tempPassword: string): Promise<void> {
+  await withTransaction(pool, async (c) => {
+    try {
+      await sendEmail(c, {
+        to: email,
+        subject: "Convite para o HUB Central",
+        text:
+          `Olá, ${fullName}.\n\n` +
+          `Você foi convidado para o HUB Central. Acesse o portal e use a senha temporária "${tempPassword}" ` +
+          `no primeiro acesso para definir sua senha definitiva.\n`,
+      });
+    } catch {
+      // SMTP não configurado/indisponível: convite segue válido.
+    }
+  });
+}
 
 /** Permissão exigida para administrar usuários. */
 const ADMIN_NS = "core:usuarios:gerenciar";
@@ -69,32 +95,23 @@ export function registerUserRoutes(app: FastifyInstance, pool: Pool): void {
         return inviteUser(c, request.body, request.userId);
       });
       // Envia o e-mail de convite (best-effort: não falha o convite se o SMTP
-      // não estiver configurado ou indisponível).
-      await withTransaction(pool, async (c) => {
-        try {
-          await sendEmail(c, {
-            to: user.email,
-            subject: "Convite para o HUB Central",
-            text:
-              `Olá, ${user.full_name}.\n\n` +
-              `Você foi convidado para o HUB Central. Acesse o portal e use a senha temporária "${TEMP_PASSWORD}" ` +
-              `no primeiro acesso para definir sua senha definitiva.\n`,
-          });
-        } catch {
-          // SMTP não configurado/indisponível: convite segue válido.
-        }
-      });
+      // não estiver configurado ou indisponível). A senha temporária também
+      // volta na resposta, uma única vez, para o administrador repassar se o e-mail falhar.
+      await sendInviteEmail(pool, user.email, user.full_name, user.temp_password);
       return reply.status(201).send(user);
     },
   );
 
-  // Reenviar convite (regenera senha temporária; respeita cooldown).
+  // Reenviar convite (gera nova senha temporária aleatória; respeita cooldown).
   app.post<{ Params: { id: string } }>("/api/iam/users/:id/resend", async (request, reply) => {
-    await withTransaction(pool, async (c) => {
+    const result = await withTransaction(pool, async (c) => {
       await authorize(c, request.userId, ADMIN_NS);
-      await resendInvite(c, request.params.id);
+      const { temp_password } = await resendInvite(c, request.params.id);
+      const user = await getUserById(c, request.params.id);
+      return { user, temp_password };
     });
-    return reply.status(204).send();
+    if (result.user) await sendInviteEmail(pool, result.user.email, result.user.full_name, result.temp_password);
+    return reply.send({ temp_password: result.temp_password });
   });
 
   // Alterar papel, status, ramal, nome e/ou e-mail.
@@ -153,6 +170,8 @@ export function registerUserRoutes(app: FastifyInstance, pool: Pool): void {
       await withTransaction(pool, async (c) => {
         await authorize(c, request.userId, ADMIN_NS);
         await setPassword(c, request.params.id, request.body.password);
+        // Senha redefinida pelo administrador: as sessões antigas do usuário caem.
+        await revokeUserSessions(c, request.params.id);
       });
       return reply.status(204).send();
     },

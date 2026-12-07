@@ -44,6 +44,8 @@ export function UsersPage(): JSX.Element {
   const [editUser, setEditUser] = useState<AdminUser | null>(null);
   const [delUser, setDelUser] = useState<AdminUser | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Senha temporária recém-gerada (convite/reenvio), mostrada uma única vez.
+  const [tempPwd, setTempPwd] = useState<{ email: string; password: string } | null>(null);
   const currentUserId = useSessionStore((s) => s.user?.id);
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ["iam", "users"] });
@@ -58,7 +60,8 @@ export function UsersPage(): JSX.Element {
     onSuccess: invalidate,
   });
   const resend = useMutation({
-    mutationFn: (id: string) => resendInvite(id),
+    mutationFn: (u: AdminUser) => resendInvite(u.id).then((r) => ({ email: u.email, password: r.temp_password })),
+    onSuccess: (r) => setTempPwd(r),
     onError: (e) => setError(e instanceof ApiError ? e.message : "Falha ao reenviar (aguarde o cooldown)."),
   });
 
@@ -74,6 +77,15 @@ export function UsersPage(): JSX.Element {
       </Stack>
 
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>{error}</Alert>}
+      {tempPwd && (
+        <Alert severity="info" sx={{ mb: 2 }} onClose={() => setTempPwd(null)}>
+          Senha temporária de <strong>{tempPwd.email}</strong>:{" "}
+          <Box component="code" sx={{ fontSize: "1rem", px: 0.5, userSelect: "all" }}>{tempPwd.password}</Box>
+          <br />
+          Ela também foi enviada por e-mail (se o SMTP estiver configurado). Anote agora: ela não será mostrada de novo.
+          No primeiro acesso o usuário define a senha definitiva.
+        </Alert>
+      )}
 
       <Table size="small">
         <TableHead>
@@ -110,7 +122,7 @@ export function UsersPage(): JSX.Element {
               <TableCell align="right">
                 {!u.password_set && (
                   <Tooltip title="Reenviar convite">
-                    <IconButton size="small" onClick={() => resend.mutate(u.id)}><ReplayIcon fontSize="small" /></IconButton>
+                    <IconButton size="small" onClick={() => resend.mutate(u)}><ReplayIcon fontSize="small" /></IconButton>
                   </Tooltip>
                 )}
                 <Tooltip title="Editar nome e e-mail">
@@ -136,7 +148,12 @@ export function UsersPage(): JSX.Element {
         </TableBody>
       </Table>
 
-      <InviteDialog open={inviteOpen} onClose={() => setInviteOpen(false)} onDone={invalidate} onError={setError} />
+      <InviteDialog
+        open={inviteOpen}
+        onClose={() => setInviteOpen(false)}
+        onDone={(email, password) => { void invalidate(); setTempPwd({ email, password }); }}
+        onError={setError}
+      />
       {permUser && <PermissionsDialog user={permUser} onClose={() => setPermUser(null)} />}
       {pwdUser && <PasswordDialog user={pwdUser} onClose={() => setPwdUser(null)} onError={setError} />}
       {editUser && <EditUserDialog user={editUser} onClose={() => setEditUser(null)} onDone={invalidate} onError={setError} />}
@@ -397,14 +414,14 @@ function DeleteUserDialog({
 function InviteDialog({
   open, onClose, onDone, onError,
 }: {
-  open: boolean; onClose: () => void; onDone: () => void; onError: (m: string) => void;
+  open: boolean; onClose: () => void; onDone: (email: string, tempPassword: string) => void; onError: (m: string) => void;
 }): JSX.Element {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [role, setRole] = useState<UserRole>("operator");
   const invite = useMutation({
     mutationFn: () => inviteUser(email, name, role),
-    onSuccess: () => { onDone(); onClose(); setEmail(""); setName(""); },
+    onSuccess: (u) => { onDone(u.email, u.temp_password); onClose(); setEmail(""); setName(""); },
     onError: (e) => onError(e instanceof ApiError ? e.message : "Falha ao convidar."),
   });
 

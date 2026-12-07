@@ -12,7 +12,15 @@ import { withTransaction } from "../../core/db/pool.js";
 import { addListItem, listItems, deactivateListItem, type ListType } from "../../modules/crm/list-service.js";
 import { setSlaConfig, getSlaConfig, type SlaUnit } from "../../modules/crm/sla-service.js";
 import { getTimeline } from "../../modules/crm/timeline-service.js";
-import { sendMessage, listMessages, listConversations, markRead } from "../../modules/crm/message-service.js";
+import { sendMessage, listMessages, listConversations, markRead, canAccessConversation } from "../../modules/crm/message-service.js";
+import { DomainError, ErrorCode } from "../../core/errors.js";
+
+/** Recusa o acesso a uma conversa da qual o usuário não participa (DM de terceiros). */
+function assertConversationAccess(conversationId: unknown, userId: string | null): void {
+  if (!userId || typeof conversationId !== "string" || !canAccessConversation(conversationId, userId)) {
+    throw new DomainError(ErrorCode.RBAC_ACCESS_DENIED, "Acesso negado à conversa.", {});
+  }
+}
 import {
   createActivity, completeActivity, listMyActivities, listByOpportunity, type ActivityType,
 } from "../../modules/crm/activity-service.js";
@@ -95,6 +103,7 @@ export function registerCrmMessagingRoutes(app: FastifyInstance, pool: Pool): vo
       if (!request.userId) {
         return reply.status(401).send({ code: "AUTH_UNAUTHORIZED", message: "Requisição não autenticada.", details: {} });
       }
+      assertConversationAccess(request.params.conversationId, request.userId);
       await withTransaction(pool, (c) => markRead(c, request.userId!, request.params.conversationId));
       return reply.status(204).send();
     },
@@ -104,6 +113,7 @@ export function registerCrmMessagingRoutes(app: FastifyInstance, pool: Pool): vo
   app.get<{ Params: { conversationId: string } }>(
     "/api/crm/messages/:conversationId",
     async (request, reply) => {
+      assertConversationAccess(request.params.conversationId, request.userId);
       const msgs = await withTransaction(pool, (c) => listMessages(c, request.params.conversationId));
       return reply.send(msgs);
     },
@@ -111,6 +121,7 @@ export function registerCrmMessagingRoutes(app: FastifyInstance, pool: Pool): vo
   app.post<{ Body: { conversation_id: string; text: string; lead_id?: string } }>(
     "/api/crm/messages",
     async (request, reply) => {
+      assertConversationAccess(request.body?.conversation_id, request.userId);
       const msg = await withTransaction(pool, (c) =>
         sendMessage(c, {
           fromUserId: request.userId,

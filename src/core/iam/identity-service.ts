@@ -8,14 +8,28 @@
  */
 
 import type { PoolClient } from "pg";
+import { randomInt } from "node:crypto";
 import { DomainError, ErrorCode } from "../errors.js";
 import { hashPassword, verifyPassword, isValidPassword } from "./password.js";
 import { grantNamespace } from "./rbac.js";
 import { PROJETOS_PARTICIPANT_NAMESPACES } from "./namespaces.js";
 import { log as auditLog } from "../audit/audit-logger.js";
+import { revokeUserSessions } from "./session-service.js";
 
-/** Senha temporária padrão de convite (§5.6 do CRM). */
-export const TEMP_PASSWORD = "invite123";
+/** Alfabeto da senha temporária: sem caracteres ambíguos (0/O, 1/l/I). */
+const TEMP_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+
+/**
+ * Gera uma senha temporária aleatória (12 caracteres, gerador criptográfico).
+ * Cada convite/reenvio tem a sua; antes era uma senha fixa igual para todos.
+ *
+ * @returns A senha temporária em claro (mostrada uma vez ao administrador e enviada por e-mail).
+ */
+export function generateTempPassword(): string {
+  let out = "";
+  for (let i = 0; i < 12; i += 1) out += TEMP_ALPHABET[randomInt(TEMP_ALPHABET.length)];
+  return out;
+}
 /** Cooldown mínimo entre reenvios de convite, em milissegundos (60 min). */
 export const RESEND_COOLDOWN_MS = 60 * 60 * 1000;
 
@@ -140,6 +154,8 @@ export async function setUserStatus(
     throw new DomainError(ErrorCode.IAM_USER_NOT_FOUND, "Usuário não encontrado.", { user_id: userId });
   }
   await client.query(`UPDATE core.users SET status = $2 WHERE id = $1`, [userId, status]);
+  // Desabilitar derruba na hora as sessões abertas (antes valiam até expirar, 12 h).
+  if (status === "disabled") await revokeUserSessions(client, userId);
   await auditLog(client, {
     userId: actorUserId,
     module: "core",
@@ -450,7 +466,7 @@ export async function inviteUser(
   client: PoolClient,
   input: { email: string; full_name: string; role: UserRole },
   actorUserId: string | null = null,
-): Promise<IamUser> {
+): Promise<IamUser & { temp_password: string }> {
   const existing = await client.query<{ id: string }>(
     `SELECT id FROM core.users WHERE email = $1`,
     [input.email],
@@ -461,11 +477,12 @@ export async function inviteUser(
     });
   }
 
+  const tempPassword = generateTempPassword();
   const { rows } = await client.query<IamUser>(
     `INSERT INTO core.users (email, full_name, role, password_hash, password_set, invited_at)
      VALUES ($1, $2, $3, $4, false, now())
      RETURNING ${USER_COLUMNS}`,
-    [input.email, input.full_name, input.role, hashPassword(TEMP_PASSWORD)],
+    [input.email, input.full_name, input.role, hashPassword(tempPassword)],
   );
   const user = rows[0] as IamUser;
 
@@ -484,7 +501,7 @@ export async function inviteUser(
     payloadAfter: { user_id: user.id, email: user.email, role: user.role },
   });
 
-  return user;
+  return { ...user, temp_password: tempPassword };
 }
 
 /**
@@ -501,7 +518,7 @@ export async function resendInvite(
   client: PoolClient,
   userId: string,
   now: Date = new Date(),
-): Promise<void> {
+): Promise<{ temp_password: string }> {
   const { rows } = await client.query<{ password_set: boolean; invite_resent_at: Date | null; invited_at: Date | null }>(
     `SELECT password_set, invite_resent_at, invited_at FROM core.users WHERE id = $1`,
     [userId],
@@ -519,12 +536,16 @@ export async function resendInvite(
     });
   }
 
+  const tempPassword = generateTempPassword();
   await client.query(
     `UPDATE core.users
      SET password_hash = $2, password_set = false, invite_resent_at = $3
      WHERE id = $1`,
-    [userId, hashPassword(TEMP_PASSWORD), now],
+    [userId, hashPassword(tempPassword), now],
   );
+  // A senha anterior deixa de valer: derruba as sessões abertas com ela.
+  await revokeUserSessions(client, userId);
+  return { temp_password: tempPassword };
 }
 
 /**
@@ -551,6 +572,25 @@ export async function setPassword(
   );
   if ((rowCount ?? 0) === 0) {
     throw new DomainError(ErrorCode.IAM_USER_NOT_FOUND, "Usuário não encontrado.", { user_id: userId });
+  }
+}
+
+/**
+ * Confere a senha atual de um usuário (troca de senha por quem já tem senha definitiva).
+ *
+ * @param client - Cliente PostgreSQL.
+ * @param userId - `user_id`.
+ * @param password - Senha atual informada.
+ * @throws {DomainError} `IAM_WRONG_CURRENT_PASSWORD` se não confere.
+ */
+export async function verifyCurrentPassword(client: PoolClient, userId: string, password: string): Promise<void> {
+  const { rows } = await client.query<{ password_hash: string | null }>(
+    `SELECT password_hash FROM core.users WHERE id = $1`,
+    [userId],
+  );
+  const hash = rows[0]?.password_hash;
+  if (!hash || !verifyPassword(password, hash)) {
+    throw new DomainError(ErrorCode.IAM_WRONG_CURRENT_PASSWORD, "Senha atual incorreta.", {});
   }
 }
 

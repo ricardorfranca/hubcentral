@@ -259,7 +259,9 @@ build_app() {
 run_migrations() {
   log "Aplicando migrations..."
   # Carrega DATABASE_URL do .env para o node-pg-migrate.
-  ( cd "$INSTALL_DIR" && set -a && . ./.env && set +a && npx --yes node-pg-migrate up --no-check-order )
+  # Os arquivos *.down.sql são ROLLBACK MANUAL (psql -f arquivo.down.sql): sem o
+  # --ignore-pattern o node-pg-migrate os executaria como migrations de subida.
+  ( cd "$INSTALL_DIR" && set -a && . ./.env && set +a && npx --yes node-pg-migrate up --no-check-order --ignore-pattern '(\..*|.*\.down\.sql)' )
 }
 
 set_ownership() {

@@ -49,30 +49,84 @@ export async function createSession(
   return { token, expiresAt };
 }
 
+/** Usuário autenticado por uma sessão válida, com o que a política de acesso precisa. */
+export interface SessionPrincipal {
+  userId: string;
+  role: string;
+  /** `false` enquanto o usuário não trocou a senha temporária. */
+  passwordSet: boolean;
+}
+
+/**
+ * Resolve o usuário de um token de sessão. A sessão precisa existir, não estar
+ * expirada nem revogada, e o usuário precisa estar ATIVO: usuário desabilitado
+ * ou excluído perde o acesso imediatamente, mesmo com sessão aberta.
+ *
+ * @param client - Cliente PostgreSQL.
+ * @param token - Token em claro apresentado pelo cliente.
+ * @param now - Instante atual (injetável para teste).
+ * @returns O principal, ou `null` se a sessão não vale.
+ */
+export async function resolveSession(
+  client: PoolClient,
+  token: string,
+  now: Date = new Date(),
+): Promise<SessionPrincipal | null> {
+  const { rows } = await client.query<{
+    user_id: string; expires_at: Date; revoked_at: Date | null; role: string; status: string; password_set: boolean;
+  }>(
+    `SELECT s.user_id, s.expires_at, s.revoked_at, u.role, u.status, u.password_set
+     FROM core.sessions s
+     JOIN core.users u ON u.id = s.user_id
+     WHERE s.token_hash = $1`,
+    [hashToken(token)],
+  );
+  const session = rows[0];
+  if (
+    !session || session.revoked_at !== null || session.expires_at.getTime() <= now.getTime()
+    || session.status !== "active"
+  ) {
+    return null;
+  }
+  return { userId: session.user_id, role: session.role, passwordSet: session.password_set };
+}
+
 /**
  * Valida um token de sessão e resolve o `user_id`, exigindo sessão não expirada
- * nem revogada.
+ * nem revogada e usuário ativo.
  *
  * @param client - Cliente PostgreSQL.
  * @param token - Token em claro apresentado pelo cliente.
  * @param now - Instante atual (injetável para teste).
  * @returns O `user_id` associado à sessão válida.
- * @throws {DomainError} `IAM_INVALID_SESSION` se ausente, expirada ou revogada.
+ * @throws {DomainError} `IAM_INVALID_SESSION` se ausente, expirada, revogada ou de usuário inativo.
  */
 export async function validateSession(
   client: PoolClient,
   token: string,
   now: Date = new Date(),
 ): Promise<string> {
-  const { rows } = await client.query<{ user_id: string; expires_at: Date; revoked_at: Date | null }>(
-    `SELECT user_id, expires_at, revoked_at FROM core.sessions WHERE token_hash = $1`,
-    [hashToken(token)],
-  );
-  const session = rows[0];
-  if (!session || session.revoked_at !== null || session.expires_at.getTime() <= now.getTime()) {
+  const principal = await resolveSession(client, token, now);
+  if (!principal) {
     throw new DomainError(ErrorCode.IAM_INVALID_SESSION, "Sessão inválida ou expirada.", {});
   }
-  return session.user_id;
+  return principal.userId;
+}
+
+/**
+ * Revoga todas as sessões ativas de um usuário (ao desabilitá-lo ou trocar a
+ * senha). Se `exceptToken` for informado, mantém a sessão desse token.
+ *
+ * @param client - Cliente PostgreSQL.
+ * @param userId - `user_id` alvo.
+ * @param exceptToken - Token em claro da sessão a preservar (opcional).
+ */
+export async function revokeUserSessions(client: PoolClient, userId: string, exceptToken?: string): Promise<void> {
+  await client.query(
+    `UPDATE core.sessions SET revoked_at = now()
+     WHERE user_id = $1 AND revoked_at IS NULL AND ($2::text IS NULL OR token_hash <> $2)`,
+    [userId, exceptToken ? hashToken(exceptToken) : null],
+  );
 }
 
 /**

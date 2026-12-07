@@ -2,6 +2,44 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue o versionamento semântico (SemVer).
 
+## [0.15.3] - 2026-12-07
+
+Revisão de segurança. Detalhes, regras para rotas novas e pendências de infraestrutura em [docs/SEGURANCA.md](docs/SEGURANCA.md).
+
+### Segurança
+
+- **Acesso negado por padrão.** Toda rota passa por uma política central (`src/http/access-policy.ts`). As rotas de CRM e Contatos, que respondiam sem login, agora exigem login e o namespace da tela (os mesmos que o menu já usava). Rota sem classificação é recusada, e um teste acusa rota nova esquecida.
+- **Senha temporária aleatória** por convite e por reenvio, no lugar da senha fixa. O administrador vê a senha uma vez na tela de Usuários, e ela continua indo por e-mail.
+- **Login com limite de tentativas** (5 falhas por e-mail ou 20 por IP em 15 minutos → 429).
+- **Senha mínima de 8 caracteres.**
+- **Sessões:**
+  - Usuário desabilitado perde o acesso na hora.
+  - Quem está com a senha temporária só consegue definir a senha.
+  - Trocar a senha exige a senha atual e encerra as outras sessões.
+  - Redefinir a senha pelo admin ou reenviar o convite também encerra as sessões.
+- **Tarefa restrita** deixa de ser acessível pelo id (detalhe, comentários, anexos e campos personalizados) para quem não é dono do projeto nem responsável.
+- **Campos personalizados** de tarefa e de oportunidade usam a permissão do próprio módulo, e não mais a de Contatos.
+- **Conversas diretas** só podem ser lidas e escritas pelos dois participantes.
+- **Configurações:** senhas e chaves de integração voltam mascaradas da API e não vão em claro para a auditoria.
+- **Logotipo em SVG** é servido isolado (CSP `sandbox`).
+- **Cabeçalhos de segurança** na API e no nginx (`nosniff`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `server_tokens off`).
+- **A API escuta só em `127.0.0.1`** (antes `0.0.0.0`, com a porta 3000 aberta direto na internet).
+- **Backup:** o pacote temporário é apagado após o download, e a senha do banco não aparece mais na linha de comando do `pg_dump`/`pg_restore`.
+- **Dependências** atualizadas com `npm audit fix` (sem quebra de versão).
+
+### Corrigido
+
+- Id malformado na URL e JSON inválido respondem 400 (antes 500).
+- Erros 500 passam a ir para o log (journald), sem expor detalhes ao cliente.
+- **Migrations:** os arquivos `*.down.sql` eram executados pelo node-pg-migrate como migrations de subida, sempre antes do `.up` correspondente. Agora são ignorados pelo `migrate:up`, pelo instalador e pelos testes, e servem só de rollback manual.
+- O CI passa a rodar os testes do backend (Testcontainers) e roda em qualquer branch.
+
+### Operação
+
+- **Sem migração de banco.** Ninguém ganha nem perde permissão: os usuários que já usavam CRM e Contatos têm os namespaces. Quem não tem não via essas telas no menu e agora também não as acessa pela API.
+- **O nginx recebe a configuração nova** (cabeçalhos) pelo instalador, que testa com `nginx -t` antes de recarregar.
+- Depois da atualização, a porta 3000 deixa de responder de fora do servidor. O acesso pelo nginx (porta 80) continua igual.
+
 ## [0.15.2] - 2026-12-04
 
 ### Adicionado

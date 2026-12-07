@@ -37,7 +37,13 @@ export function registerBackupRoutes(app: FastifyInstance, pool: Pool): void {
     const filename = path.basename(archive);
     void reply.header("Content-Type", "application/gzip");
     void reply.header("Content-Disposition", `attachment; filename="${filename}"`);
-    return reply.send(createReadStream(archive));
+    // O pacote tem o banco inteiro: apaga o temporário assim que o envio termina
+    // (antes ficava em /tmp até reiniciar o servidor).
+    const stream = createReadStream(archive);
+    stream.on("close", () => {
+      void fs.rm(path.dirname(archive), { recursive: true, force: true });
+    });
+    return reply.send(stream);
   });
 
   // Restaura a partir de um pacote de backup enviado (multipart).

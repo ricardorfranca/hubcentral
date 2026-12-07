@@ -3,7 +3,7 @@
  * @module core/auth
  *
  * Tela de definição de nova senha (primeiro acesso ou troca). Exige mínimo de
- * 6 caracteres, coerente com a política do IAM.
+ * 8 caracteres, coerente com a política do IAM.
  */
 
 import { useState, type FormEvent } from "react";
@@ -13,7 +13,7 @@ import { setPassword } from "../api/auth.js";
 import { ApiError } from "../api/client.js";
 
 /** Comprimento mínimo da senha (espelha o backend). */
-const MIN_LENGTH = 6;
+const MIN_LENGTH = 8;
 
 /**
  * Página de definição de senha.
