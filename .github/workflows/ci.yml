@@ -19,8 +19,20 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
-      # Testes do backend: usam Testcontainers (Postgres 15 via Docker), que o
-      # runner ubuntu-latest já tem. Antes ficavam fora do CI.
+
+  # Testes do backend: usam Testcontainers (Postgres 15 via Docker), que o
+  # runner ubuntu-latest já tem. Antes ficavam fora do CI. Rodam em Node 22
+  # porque o testcontainers (dependência só de teste) exige Node >= 22; o
+  # typecheck e o build acima seguem no Node 20, a versão do servidor.
+  backend-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
       - run: npm test
 
   frontend:
